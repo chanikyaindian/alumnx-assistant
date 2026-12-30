@@ -1,19 +1,20 @@
 # Running the experimental backend
 
-The scale entry point is `app.scale:app`. It serves the existing web client on port 8766. The original `app.main:app`, launch script and deployment files still select SQLite and in-memory MiniLM. Both entry points share routing, answer validation, prompts, job ranking and the HTTP response format.
+The scale entry point is `app.scale:app`. It serves the existing web client on port 8766. The original `app.main:app`, launch script and deployment files still select SQLite and in-memory MiniLM. The two versions share the HTTP interface, résumé and job handling, and dashboard. Scale has its own PDF retrieval, evidence selection and answer rendering.
 
 ## Local preview
 
-Run these commands from this checkout using Python 3.11. If the virtual environment is already prepared, run `Start-Scale.cmd` directly.
+Run these commands from this checkout using Python 3.11. Provide the original text-based Alumnx AI Labs Overview PDF. Set `ALUMNX_OVERVIEW_PDF` in your environment or place the file at `data/overview.pdf`. Keep the source and extracted data out of Git.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-scale.txt
 .\.venv\Scripts\python.exe -m scripts.setup_semantic
+$env:ALUMNX_OVERVIEW_PDF = "$HOME\Downloads\Alumnx-AI-Labs-Overview.pdf"
 .\Start-Scale.cmd
 ```
 
-Open [the preview](http://127.0.0.1:8766). Ask “How do I catch a recruiter's eye with my work?” and inspect the MiniLM + Qdrant stage. Then ask about mentorship, follow up with “What does it cost?” and test an unsupported refund policy. With no credentials the app retrieves reviewed answers locally. Gemini and portal access are optional and use the existing environment variables.
+Open [the preview](http://127.0.0.1:8766). Ask “How do I catch a recruiter's eye with my work?” and inspect the MiniLM + Qdrant stage. Then ask about mentorship, follow up with “What does it cost?” and test an unsupported refund policy. With no credentials the app returns matching PDF excerpts locally. Gemini and portal access are optional and use the existing environment variables.
 
 On other platforms, activate your environment and run the two commands below after installing the dependencies and preparing MiniLM.
 
@@ -53,21 +54,23 @@ For existing services, skip Compose. Set the DSN and URL directly, including the
 
 ```mermaid
 flowchart TD
-    TSV["Reviewed facts and question examples"] --> Build["Offline MiniLM indexer"]
+    PDF["Overview PDF"] --> Layout["Page headings, table rows and prose"]
+    Layout --> Manifest["Local JSON manifest per PDF digest"]
+    Manifest --> Build["Offline MiniLM indexer"]
+    Manifest --> Lex
     Build --> V[("Qdrant collection per corpus and model")]
     Browser["Existing chat UI"] --> API["FastAPI workers"]
     API --> DB[("PostgreSQL chats, turns and rate counters")]
     DB --> Route["Recent context and saved profile"]
-    Route -->|Knowledge| Gate["Subject, spelling and support checks"]
+    Route -->|Knowledge| Gate["Spelling, terminology and recent context"]
     Gate --> Lex["BM25 postings"]
-    Gate -->|Indirect question| Query["Local query embedding"]
+    Gate --> Query["Local query embedding"]
     Query --> V
     V -->|Up to 24 distinct IDs| Rank["Hybrid retrieval"]
     Lex --> Rank
-    Rank -->|Up to four candidates| LLM["Optional Gemini evidence and sentiment"]
-    Rank --> Render["Reviewed text, sources or abstention"]
+    Rank -->|Up to seven candidates| LLM["Optional Gemini evidence and sentiment"]
+    Rank -->|Offline checks| Render["PDF excerpts with pages or abstention"]
     LLM -->|Validated IDs| Render
-    Gate -->|Direct answer or blocked request| Render
     Route -->|Resume or search| Jobs["Local parsing and ranking"]
     Jobs -->|Optional consent| Skills["Gemini skill selection"]
     Skills --> Tools["Read-only Alumnx Jobs MCP"]
@@ -80,27 +83,27 @@ flowchart TD
 
 ### Indexing and retrieval
 
-The [indexer](../scripts/index_knowledge.py) uses the same reviewed sources and question examples as the local backend. Today that produces 51 passages and 82 examples. Each point carries a 384-dimensional normalized vector and one evidence key. Source text and citations come from the application. Questions, chats and résumés are never added to Qdrant. A shared Qdrant service receives query embeddings, which should also be treated as sensitive.
+The [indexer](../scripts/index_knowledge.py) uses [pdfplumber](../app/pdf_source.py) to read the overview in layout order. It skips the cover, repeated margins and private group invitations. It carries headings across pages, preserves plan column labels and splits curriculum rows into weekday topics, weekly project and Saturday activity. The supplied 17-page overview yields 123 passages. The parser expects this document’s typography and ruled tables. Check layout tests and review extractions after a redesign. Scans require OCR upstream.
 
-The collection name includes a digest of the tokenizer, ONNX model, encoding recipe and ordered input rows. Rerunning the indexer skips a completed collection. Interrupted batches can be upserted again with stable point IDs. Run one indexer before starting workers after changing the corpus or model. Workers require a matching collection and point count. Keep the previous collection until the old workers have drained. Cleanup of old versions is manual.
+The indexer writes a local manifest named with the PDF SHA-256 and upserts 384-dimensional MiniLM embeddings into Qdrant. Each point carries just the passage ID. The collection digest includes the ordered passages, source fingerprint, model, tokenizer and encoding recipe. A complete collection can be reused. Deploy the same PDF and generated `data/overview.v1.<digest>.json` to every worker. Workers refuse to start without a matching manifest and collection count. Reindex after changing the source, parser or encoder. Keep previous files and collections until previous workers drain.
 
-BM25 uses a per-worker inverted index and retains up to 64 lexical matches. Qdrant groups by evidence key so several example questions cannot crowd out distinct passages. Indirect matches use the existing 80% cosine and 20% normalized BM25 weighting. Subject and confidence checks still apply. A failed vector query leaves the lexical and direct rules available. A question needing semantic confirmation can go unanswered. For 51 facts, in-memory search remains simpler. The experiment moves vector indexing out of worker startup and allows multiple workers to share a larger corpus.
+[PDF search](../app/pdf_rag.py) builds per-worker BM25 postings. It merges up to 24 lexical hits with up to 24 MiniLM hits, then reranks by normalized BM25, cosine similarity, phrase overlap, term coverage, requested week and content type. Spelling correction uses PDF vocabulary. Relative weeks and references can use the preceding PDF turn. A failed vector request leaves lexical retrieval available. No chat, question or résumé is indexed. Treat query embeddings as sensitive.
 
 ### Model boundary
 
-The [evidence prompt](../app/prompts/evidence.v1.txt) and [skills prompt](../app/prompts/skills.v1.txt) are static Gemini system instructions. User text goes in the separate JSON payload. The evidence-selection cache includes the prompt contents. Update the versioned prompt file and its import when publishing a revision, then restart workers.
+With a key, the [PDF system prompt](../app/prompts/pdf.v1.txt) asks Gemini for up to four excerpt IDs from seven candidates and a sentiment label. It can decline with an empty list. The request includes redacted question text, optional previous question, resolved week and redacted excerpts. Only use a source approved for that processing. Python validates IDs and renders the local excerpts and page references. Invalid selections are rejected. Missing credentials or a provider failure use local overlap and constraint checks. This reduces the risk of invented facts, though a matching passage may still be incomplete or irrelevant. The PDF path has no response cache.
 
-Gemini can choose supplied evidence and sentence numbers or abstain. Python renders the answer from reviewed text and preserves sensitive caveats. The optional résumé review can only reorder recognized skill labels. Application code selects the two read-only MCP operations and validates returned listings. Local stages consume zero paid tokens. Provider usage and costs use the existing response metadata.
+The [skills prompt](../app/prompts/skills.v1.txt) remains separate. Optional résumé review can only reorder recognized skill labels. Local stages use zero Gemini tokens. Provider usage and costs use the existing response metadata.
 
 ### State and limits
 
 PostgreSQL serializes changes for each browser and chat with a transaction-scoped advisory lock. The worker reads the latest eight turns and the most recent profile, then saves the reply, usage, sentiment and dashboard counters atomically. Opening the chat still returns its full history. A distant conversational reference may need restating. Changing or removing a rating adjusts human and inferred counts in the same transaction. Deleting a chat cascades to its turns and removes its saved profile. Operator summaries replace chat IDs and titles.
 
-A turn holds a pooled connection while awaiting Gemini or MCP. The default limit is eight connections per worker. Two workers can therefore use 16 connections. Pool pressure and lock timeouts can return HTTP 503. Shared browser and host limits use fixed one-minute buckets of 20 and 80 requests respectively. Model throttling, cooldowns and verified-answer caches are still per process. Before public traffic, measure contention, coordinate model quotas and set retention and access controls. Chat text is stored in plaintext. The operator view still fetches all chat summaries. This branch has no production capacity target.
+A turn holds a pooled connection while awaiting Gemini or MCP. The default limit is eight connections per worker. Two workers can therefore use 16 connections. Pool pressure and lock timeouts can return HTTP 503. Shared browser and host limits use fixed one-minute buckets of 20 and 80 requests respectively. Model throttling and cooldowns are per process. Before public traffic, measure contention, coordinate model quotas and set retention and access controls. Chat text is stored in plaintext. The operator view still fetches all chat summaries. This branch has no production capacity target.
 
 ## Verification
 
-See the [paired backend comparison](Backend-comparison.md) for latency, accuracy, tokens, pricing and reproduction commands.
+See the [PDF benchmark](PDF-benchmark.md) for latency, accuracy, tokens, pricing and reproduction commands. Earlier reports describe the previous TSV-based experiment.
 
 Install the scale dependencies and `requirements-dev.txt`, then run
 
@@ -110,4 +113,4 @@ node tests/client.test.cjs
 python -m scripts.check_package
 ```
 
-[Scale tests](../tests/test_scale.py) cover persistent vector search, all 132 reviewed cases, fallback, prompt separation and cache invalidation. The shared-worker test runs only when `TEST_POSTGRES_DSN` and `TEST_QDRANT_URL` point to disposable isolated services. It creates tables, writes test chats and indexes the public corpus. It uses two independent FastAPI instances and the fictional sample résumé. The package smoke test checks the original entry point across restarts. The tests require no live Gemini or job credentials.
+[PDF tests](../tests/test_pdf_rag.py) cover table boundaries, source changes, context, redaction and evidence validation. [Integration tests](../tests/test_scale.py) exercise the supplied PDF when available. The separate 132-case regression test exercises the legacy TSV index. The shared-worker test runs only when `TEST_POSTGRES_DSN` and `TEST_QDRANT_URL` point to disposable isolated services. It creates tables, writes test chats and indexes the public corpus. It uses two independent FastAPI instances and the fictional sample résumé. The package smoke test checks the original entry point across restarts. The tests require no live Gemini or job credentials.

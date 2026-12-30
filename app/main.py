@@ -191,6 +191,11 @@ async def respond(
             category="General",
             answer="You’re welcome! I’m here if you have another question.",
         )
+    elif hasattr(evidence, "answer"):
+        response, rating = await evidence.answer(q, previous, stages)
+        data.update(response)
+        if rating:
+            mood, evaluator = rating, "Gemini"
     else:
         selection = await asyncio.to_thread(
             evidence.select, q, previous, brain.topic_hint

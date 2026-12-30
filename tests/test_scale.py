@@ -15,8 +15,10 @@ from app.semantic import FILES, model_path
 
 pytest.importorskip("qdrant_client")
 pytest.importorskip("psycopg_pool")
+pytest.importorskip("pdfplumber")
 
 from app import scale, vector
+from app.pdf_source import load_docs, pdf_index
 from app.retrieval import EvidenceIndex
 
 HEAD = {"x-alumnx": "1"}
@@ -42,13 +44,37 @@ def model():
         pytest.skip("Prepare MiniLM with python -m scripts.setup_semantic")
 
 
-def test_persistent_preview(model, tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def overview():
+    if not Path(os.getenv("ALUMNX_OVERVIEW_PDF") or "data/overview.pdf").is_file():
+        pytest.skip("Supply the Alumnx overview for the PDF integration tests")
+    return load_docs(build=True)
+
+
+def test_overview_layout(overview):
+    docs = list(overview.values())
+    assert {d["page"] for d in docs} == set(range(2, 18))
+    weeks = [d for d in docs if d["page"] == 6 and d["kind"] == "table"]
+    assert len(weeks) == 6
+    assert all("Saturday —" in d["answer"] for d in weeks)
+    assert "MCP Toolbox" in weeks[-1]["answer"]
+    assert "chat.whatsapp.com" not in str(docs)
+    assert any(
+        "Naveen Hemanth" in d["answer"]
+        and "Frontend Developer" in d["answer"]
+        and "7.2 LPA" in d["answer"]
+        and d["page"] == 14
+        for d in docs
+    )
+
+
+def test_persistent_preview(model, overview, tmp_path, monkeypatch):
     monkeypatch.setenv("QDRANT_PATH", str(tmp_path / "index"))
     monkeypatch.setenv("SCALE_SQLITE_PATH", str(tmp_path / "history.db"))
     with pytest.raises(RuntimeError, match="index_knowledge"), TestClient(scale.app):
         pass
     with vector.client() as db:
-        index = vector.VectorIndex(db, brain.DOCS)
+        index = pdf_index(db)
         index.build()
         assert index.ready()
         assert index.name != vector.collection_name(index.rows + [("founder", "new")])
@@ -63,7 +89,7 @@ def test_persistent_preview(model, tmp_path, monkeypatch):
     with TestClient(scale.app, headers=HEAD) as first:
         assert first.get("/api/ready").json()["index"] == index.name
         turn = first.post(path, content=QUESTION).json()
-        assert turn["topic"] == "portfolio"
+        assert "Hiring managers" in turn["answer"] and "p. 10" in turn["sources"][0]
         assert any(s["model"] == "MiniLM + Qdrant" for s in turn["stages"])
         assert turn["usage"]["input"] == 0
         cookies = dict(first.cookies)
@@ -145,7 +171,7 @@ def test_versioned_prompts_and_cache(monkeypatch):
     assert "Private Person" not in str(calls[-1])
 
 
-def test_shared_workers(model, monkeypatch):
+def test_shared_workers(model, monkeypatch, overview):
     dsn, url = os.getenv("TEST_POSTGRES_DSN"), os.getenv("TEST_QDRANT_URL")
     if not dsn or not url:
         pytest.skip(
@@ -155,7 +181,7 @@ def test_shared_workers(model, monkeypatch):
     monkeypatch.setenv("QDRANT_URL", url)
     monkeypatch.setenv("ADMIN_TOKEN", "test-only")
     with vector.client() as db:
-        vector.VectorIndex(db, brain.DOCS).build()
+        pdf_index(db).build()
 
     path = "/api/chat/" + secrets.token_hex(16)
     with (
@@ -164,7 +190,7 @@ def test_shared_workers(model, monkeypatch):
     ):
         assert a.get("/api/ready").status_code == 200
         first = a.post(path, content=QUESTION).json()
-        assert first["topic"] == "portfolio"
+        assert "Hiring managers" in first["answer"] and "p. 10" in first["sources"][0]
         assert b.get(path).json() == []
         feedback = "/api/feedback/" + first["id"]
         assert b.put(feedback, json={"value": "Happy"}).status_code == 404
@@ -172,8 +198,8 @@ def test_shared_workers(model, monkeypatch):
         b.cookies.update(a.cookies)
         assert b.get(path).json() == [first]
         assert (
-            a.post(path, content="Tell me about mentorship").json()["topic"]
-            == "mentorship"
+            "Mentorship"
+            in a.post(path, content="Tell me about mentorship").json()["subject"]
         )
         assert (
             "₹1,25,000" in b.post(path, content="What does it cost?").json()["answer"]

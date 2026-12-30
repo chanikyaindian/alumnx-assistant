@@ -1,6 +1,6 @@
 # Alumnx Assistant · experimental scale backend
 
-This branch adds a Qdrant retrieval service, versioned Gemini system prompts and a shared PostgreSQL chat store. [Read the architecture and run guide](docs/Scale.md) for the flowchart, local database setup and multi-worker tests. The hosted link below points to the original app.
+Scale indexes the Alumnx AI Labs Overview PDF directly. It combines BM25 and Qdrant retrieval with a Gemini evidence selector, page citations and PostgreSQL chat storage. See the [40-question comparison](docs/PDF-benchmark.md). [Read the architecture and run guide](docs/Scale.md) for the flowchart, local database setup and multi-worker tests. The hosted link below points to the original app.
 
 ## Try the experiment
 
@@ -10,10 +10,11 @@ On Windows with Python 3.11, run these commands from this checkout.
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-scale.txt
 .\.venv\Scripts\python.exe -m scripts.setup_semantic
+$env:ALUMNX_OVERVIEW_PDF = "$HOME\Downloads\Alumnx-AI-Labs-Overview.pdf"
 .\Start-Scale.cmd
 ```
 
-Open [localhost on port 8766](http://127.0.0.1:8766). The preview uses persistent embedded Qdrant and its own SQLite database. With a prepared virtual environment, only the last command is needed. To share state across workers, follow [Multiple workers](docs/Scale.md#multiple-workers).
+Open [localhost on port 8766](http://127.0.0.1:8766). The preview uses persistent embedded Qdrant and its own SQLite database. You can also place the source in ignored `data/overview.pdf` and run `Start-Scale.cmd` with the environment prepared. To share state across workers, follow [Multiple workers](docs/Scale.md#multiple-workers).
 
 ## Original application
 

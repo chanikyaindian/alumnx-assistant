@@ -15,4 +15,6 @@ data/source.md
 .vscode/
 
 data/qdrant/
+data/overview.pdf
+data/overview.*.json
 .ruff_cache/

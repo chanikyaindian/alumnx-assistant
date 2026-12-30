@@ -2,16 +2,16 @@
 
 from dotenv import load_dotenv
 
-from app.brain import DOCS
-from app.vector import VectorIndex, client
+from app.pdf_source import pdf_index
+from app.vector import client
 
 
 def main():
     load_dotenv()
     with client() as db:
-        index = VectorIndex(db, DOCS)
+        index = pdf_index(db, build=True)
         index.build()
-        print(f"Ready: {index.name} ({len(index.rows)} vectors, {len(DOCS)} entries)")
+        print(f"Ready: {index.name} ({len(index.rows)} PDF passages)")
 
 
 if __name__ == "__main__":

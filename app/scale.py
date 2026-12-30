@@ -3,17 +3,17 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from copy import copy
 
 from fastapi.responses import JSONResponse
 from psycopg import OperationalError
 from psycopg_pool import PoolTimeout, TooManyRequests
 
-from . import brain
 from .main import create_app
+from .pdf_rag import PDFRag
+from .pdf_source import pdf_index
 from .postgres import PostgresStore
 from .storage import SQLiteStore
-from .vector import VectorIndex, client
+from .vector import client
 
 
 @asynccontextmanager
@@ -24,14 +24,12 @@ async def lifespan(app):
             "Set both ALUMNX_POSTGRES_DSN and QDRANT_URL for shared mode."
         )
     with client() as db:
-        index = await asyncio.to_thread(VectorIndex, db, brain.DOCS)
+        index = await asyncio.to_thread(pdf_index, db)
         if not await asyncio.to_thread(index.ready):
             raise RuntimeError(
                 "Run python -m scripts.index_knowledge before starting workers."
             )
-        # Share immutable lexical postings and language data with the local backend.
-        app.state.evidence = copy(brain.EVIDENCE)
-        app.state.evidence.semantic = index
+        app.state.evidence = await asyncio.to_thread(PDFRag, index)
         if dsn:
             store = PostgresStore(dsn, int(os.getenv("ALUMNX_POOL_SIZE", "8")))
             try:

@@ -50,10 +50,10 @@ def collection_name(rows):
 class VectorIndex:
     label = "MiniLM + Qdrant"
 
-    def __init__(self, db, docs):
+    def __init__(self, db, docs, *, rows=None):
         self.db = db
         self.docs = docs
-        self.rows = passages(docs)
+        self.rows = passages(docs) if rows is None else rows
         self.name = collection_name(self.rows)
         self.encoder = Encoder(model_path())
 

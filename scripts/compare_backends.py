@@ -102,9 +102,12 @@ async def worker(version):
                 return res.json(), ms
 
         warm, _ = await request("How do I catch a recruiter's eye with my work?")
-        if warm["topic"] != "portfolio" or not any(
-            "MiniLM" in s["model"] for s in warm["stages"]
-        ):
+        expected = (
+            warm["topic"] == "portfolio"
+            if version == "main"
+            else any("p. 10" in source for source in warm["sources"])
+        )
+        if not expected or not any("MiniLM" in s["model"] for s in warm["stages"]):
             raise RuntimeError("MiniLM warmup failed")
         print("ready", flush=True)
         for line in sys.stdin:
