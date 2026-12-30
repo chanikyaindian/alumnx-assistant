@@ -72,13 +72,17 @@ const drafts=new Map(); // Keep unsent text only in this tab's memory.
 let pendingChat=0;
 function setTheme(dark){
   document.body.classList.toggle('dark',dark);
+  $('meta[name="theme-color"]').content=dark?'#1d1e1b':'#fcfbf8';
   const b=$('#theme');
   b.innerHTML=icon(dark?'sun':'moon');
   b.title=b.ariaLabel=dark?'Use light mode':'Use dark mode';
-  localStorage.setItem('appearance',dark?'dark':'light');
 }
-setTheme(localStorage.getItem('appearance')==='dark');
-$('#theme').onclick=()=>setTheme(localStorage.getItem('appearance')!=='dark');
+setTheme(localStorage.getItem('appearance')!=='light');
+$('#theme').onclick=()=>{
+  const dark=!document.body.classList.contains('dark');
+  setTheme(dark);
+  localStorage.setItem('appearance',dark?'dark':'light');
+};
 function toggleSearch(){
   const s=$('#search');
   s.hidden=!s.hidden;

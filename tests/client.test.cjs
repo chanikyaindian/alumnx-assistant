@@ -3,19 +3,35 @@ const vm = require("node:vm");
 const fs = require("node:fs");
 const assert = require("node:assert/strict");
 const elements = new Map();
+const storage = new Map();
 function element(id) {
+  const classes = new Set();
   if (!elements.has(id)) elements.set(id, {
-    value:"",classList:{toggle(){}},style:{},dataset:{},showModal(){},focus(){},
+    value:"",classList:{
+      toggle(name,on){if(on)classes.add(name);else classes.delete(name)},
+      contains(name){return classes.has(name)}
+    },style:{},dataset:{},showModal(){},focus(){},
   });
   return elements.get(id);
 }
 const context = vm.createContext({
   document:{querySelector:element,querySelectorAll:()=>[],addEventListener(){},body:element("body")},
-  localStorage:{getItem(){},setItem(){}},innerWidth:1200,window:{addEventListener(){}},
+  localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},innerWidth:1200,window:{addEventListener(){}},
   fetch:async ()=>({ok:true,json:async()=>({chats:[]})}),setTimeout,clearTimeout
 });
 vm.runInContext(fs.readFileSync("web/client.js","utf8"),context);
 setImmediate(async ()=>{
+  const theme=element("#theme");
+  assert.ok(element("body").classList.contains("dark"));
+  assert.equal(theme.ariaLabel,"Use light mode");
+  assert.ok(!storage.has("appearance"));
+  theme.onclick();
+  assert.ok(!element("body").classList.contains("dark"));
+  assert.equal(theme.ariaLabel,"Use dark mode");
+  assert.equal(storage.get("appearance"),"light");
+  theme.onclick();
+  assert.ok(element("body").classList.contains("dark"));
+  assert.equal(storage.get("appearance"),"dark");
   assert.match(element("#stream").innerHTML,/Explore programs/);
   vm.runInContext('turns=[{question:"<img onerror=bad>",answer:"<script>",sources:[],profile:null,created:1,jobs:[],stages:[],usage:{input:0,output:0,cost:0}}];render();usage(turns)',context);
   assert.ok(!element("#stream").innerHTML.includes("<script>"));
