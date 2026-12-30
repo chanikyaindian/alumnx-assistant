@@ -68,8 +68,8 @@ flowchart TD
     Query --> V
     V -->|Up to 24 distinct IDs| Rank["Hybrid retrieval"]
     Lex --> Rank
-    Rank -->|Up to seven candidates| LLM["Optional Gemini evidence and sentiment"]
-    Rank -->|Offline checks| Render["PDF excerpts with pages or abstention"]
+    Rank -->|Uncertain, up to four candidates| LLM["Optional Gemini evidence and sentiment"]
+    Rank -->|Confident or offline| Render["PDF excerpts with pages or abstention"]
     LLM -->|Validated IDs| Render
     Route -->|Resume or search| Jobs["Local parsing and ranking"]
     Jobs -->|Optional consent| Skills["Gemini skill selection"]
@@ -91,7 +91,9 @@ The indexer writes a local manifest named with the PDF SHA-256 and upserts 384-d
 
 ### Model boundary
 
-With a key, the [PDF system prompt](../app/prompts/pdf.v1.txt) asks Gemini for up to four excerpt IDs from seven candidates and a sentiment label. It can decline with an empty list. The request includes redacted question text, optional previous question, resolved week and redacted excerpts. Only use a source approved for that processing. Python validates IDs and renders the local excerpts and page references. Invalid selections are rejected. Missing credentials or a provider failure use local overlap and constraint checks. This reduces the risk of invented facts, though a matching passage may still be incomplete or irrelevant. The PDF path has no response cache.
+Scale precomputes document terms, adjacent word pairs and indexes for comparisons, calendar dates and alumni identities at startup. It joins related rows for plan comparisons and submission deadlines. Unsupported requests can exit before vector search. When lexical coverage and retrieval confidence are sufficient, Scale returns excerpts locally.
+
+For uncertain requests with a key, the [PDF system prompt](../app/prompts/pdf.v1.txt) asks Gemini for excerpt IDs from at most four candidates and a sentiment label. It can decline with an empty list. The request includes redacted question text, optional previous question, resolved week and redacted excerpts. Only use a source approved for that processing. Python validates IDs and renders the local excerpts and page references. Invalid selections are rejected. Missing credentials or a provider failure use local overlap and constraint checks. This reduces the risk of invented facts, though a matching passage may still be incomplete or irrelevant. The PDF path has no response cache.
 
 The [skills prompt](../app/prompts/skills.v1.txt) remains separate. Optional résumé review can only reorder recognized skill labels. Local stages use zero Gemini tokens. Provider usage and costs use the existing response metadata.
 

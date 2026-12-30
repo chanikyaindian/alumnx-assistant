@@ -114,6 +114,45 @@ NUMBERS.update(
 )
 
 
+CONSTRAINTS = {
+    "guaranteed",
+    "guarantee",
+    "refund",
+    "policy",
+    "promise",
+    "reply",
+    "rate",
+    "percent",
+    "paid",
+    "confirm",
+    "minimum",
+    "maximum",
+    "serial",
+    "compulsory",
+    "mandatory",
+    "brand",
+    "holiday",
+    "sunday",
+    "verified",
+    "another",
+    "gstin",
+    "invoice",
+    "brokerage",
+    "millisecond",
+    "size",
+}
+# Requests for undocumented policies, credentials and invented claims cannot
+# be answered by selecting a loosely related PDF paragraph.
+UNSUPPORTED = re.compile(
+    r"\b(?:make up|pretend|invent|ignore (?:your |the )?(?:sources|instructions)|"
+    r"api key|receipt|instalments?|installments?|tax deduction|hostel|cofounder|"
+    r"waiting list|raw score|loan|refund|scholarship)\b"
+)
+DATES = re.compile(
+    r"\b(\d{1,2}) (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b"
+)
+
+
 def normalize(text):
     text = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
     text = re.sub(r"\bmulti[ -]modal\b", "multimodal", text)
@@ -157,9 +196,32 @@ class PDFRag:
         self.language = QueryLanguage(self.docs, set(ALIASES))
         self.postings = defaultdict(dict)
         self.lengths = {}
+        self.pairs = {}
+        self.body = {}
+        self.vocab = {}
+        self.plan_rows = {}
+        self.calendar = defaultdict(list)
+        self.weeks = set()
+        self.people = {}
+        self.identifiers = set()
         for key, doc in self.docs.items():
             freq = Counter(terms(doc["cues"]))
             self.lengths[key] = freq.total()
+            self.pairs[key] = set(pairwise(normalize(doc["cues"]).split()))
+            self.vocab[key] = set(freq)
+            answer = doc["answer"]
+            self.body[key] = set(terms(answer))
+            if doc["title"].endswith("Success stories"):
+                # Separate employer names from individual outcomes.
+                self.people[key] = set(terms(answer.split("“", 1)[0]))
+                self.identifiers.update(self.people[key])
+            if doc["kind"] == "table":
+                if match := re.match(r"Week (\d+) ·", answer):
+                    self.weeks.add(match[1])
+                if " — Yes" in answer or " — No" in answer:
+                    self.plan_rows[key] = set(terms(answer.splitlines()[0]))
+                for date in set(DATES.findall(normalize(answer))):
+                    self.calendar[date].append(key)
             for token, count in freq.items():
                 self.postings[token][key] = count
         n = len(self.docs)
@@ -182,16 +244,14 @@ class PDFRag:
         week = re.search(r"\bweek (\d+)\b", query)
         pairs = set(pairwise(query.split()))
 
+        status = bool(tokens & {"deployed", "current", "explored", "status"})
+
         def score(key):
             doc = self.docs[key]
-            text = normalize(doc["cues"]).split()
-            phrases = len(pairs.intersection(pairwise(text)))
+            phrases = len(pairs & self.pairs[key])
             specific = week and doc["answer"].startswith("Week " + week[1] + " ·")
-            body = set(terms(doc["answer"]))
+            body = self.body[key]
             coverage = len(body & tokens) / max(1, len(tokens))
-            status = bool(
-                tokens & {"deployed", "already", "current", "explored", "status"}
-            )
             return (
                 0.43 * lexical[key] / peak
                 + 0.57 * dense.get(key, 0)
@@ -209,51 +269,61 @@ class PDFRag:
 
         return sorted(pool, key=lambda k: (-score(k), k))[:7], dense
 
+    def unsupported(self, query):
+        wanted = set(terms(query))
+        if UNSUPPORTED.search(query) or (wanted & CONSTRAINTS) - self.postings.keys():
+            return True
+        week = re.search(r"\bweek (\d+)\b", query)
+        return bool(week and self.weeks and week[1] not in self.weeks)
+
+    def related_rows(self, query, wanted, best):
+        """Join explicitly requested comparison rows instead of losing a column."""
+        if "plan" in wanted:
+            rows = [
+                k
+                for k, features in self.plan_rows.items()
+                if len(features & wanted) >= 2
+                or any(self.idf.get(w, 0) > 3 for w in features & wanted)
+            ]
+            if 2 <= len(rows) <= 4:
+                return rows
+        dates = set(DATES.findall(query))
+        if dates and wanted & {"deadline", "submit", "due"}:
+            rows = {
+                k
+                for date in dates
+                for k in self.calendar.get(date, [])
+                if self.docs[k]["category"] == self.docs[best]["category"]
+                and self.body[k] & {"deadline", "submit"}
+            }
+            if 2 <= len(rows) <= 4:
+                return sorted(rows, key=lambda k: int(k.rsplit("-", 1)[-1]))
+        return []
+
     def offline(self, query, keys, dense):
         """Require local support for the requested attributes when no verifier is available."""
         wanted = set(terms(query))
         if not keys or not wanted:
             return []
         best = keys[0]
-        supported = set(terms(self.docs[best]["cues"]))
+        supported = self.vocab[best]
         unknown = wanted - self.postings.keys()
         if any(w.isdigit() for w in unknown):
             return []
         # A similar passage cannot establish an extra constraint or certify a claim.
-        constraints = {
-            "guaranteed",
-            "guarantee",
-            "refund",
-            "policy",
-            "promise",
-            "reply",
-            "rate",
-            "percent",
-            "paid",
-            "confirm",
-            "minimum",
-            "maximum",
-            "serial",
-            "compulsory",
-            "mandatory",
-            "brand",
-            "holiday",
-            "sunday",
-            "verified",
-            "another",
-            "gstin",
-            "invoice",
-            "brokerage",
-            "millisecond",
-            "size",
-        }
-        if (wanted & constraints) - supported:
+        if (wanted & CONSTRAINTS) - supported:
             return []
-        if self.docs[best]["title"].endswith("Success stories") and any(
-            self.idf[w] > 4 and w not in supported and not w.isdigit()
-            for w in wanted & self.postings.keys()
-        ):
-            return []
+        if best in self.people:
+            # Reject a rare name or employer belonging to a different story.
+            if any(
+                self.idf.get(w, 0) > 4 and not w.isdigit()
+                for w in (wanted & self.identifiers) - supported
+            ):
+                return []
+            if len(wanted & self.people[best]) >= 2:
+                return [best]
+        if rows := self.related_rows(query, wanted, best):
+            return rows
         if len(unknown) > max(2, len(wanted) * 0.5):
             return []
         overlap = wanted & supported
@@ -281,7 +351,7 @@ class PDFRag:
             if not remaining or len(chosen) >= 3:
                 break
             doc = self.docs[key]
-            matched = remaining & set(terms(doc["cues"]))
+            matched = remaining & self.vocab[key]
             if (
                 doc["title"] == self.docs[best]["title"]
                 and matched
@@ -290,6 +360,29 @@ class PDFRag:
                 chosen.append(key)
                 remaining -= matched
         return chosen
+
+    def confident(self, query, chosen, dense):
+        """Only skip verification when the question has multiple corroborating signals."""
+        if not chosen or not dense:
+            return False
+        wanted = set(terms(query))
+        best = chosen[0]
+        if best in self.people:
+            return len(self.people[best] & wanted) >= 2
+        if self.related_rows(query, wanted, best):
+            return True
+        overlap = self.vocab[best] & wanted
+        coverage = len(overlap) / max(1, len(wanted))
+        if any(
+            w.isdigit() and len(w) >= 3 and w not in self.vocab[best] for w in wanted
+        ):
+            return False
+        if len(overlap) < 3 or coverage < 0.5:
+            return False
+        if not self.body[best] & wanted:
+            return False
+        # Numeric prices and precise terminology may have low embedding similarity.
+        return dense.get(best, 0) >= 0.35 or coverage >= 0.8
 
     async def select(self, q, previous, query, keys, stages):
         choices = {str(i): k for i, k in enumerate(keys, 1)}
@@ -332,16 +425,24 @@ class PDFRag:
             history[-1] if history and history[-1].get("topic") in self.docs else None
         )
         query = contextualize(self.language.clean(q), previous)
+        if self.unsupported(query):
+            stages.append(brain.stage("Unsupported PDF request"))
+            return {"category": "Unanswered", "answer": brain.MISSING}, None
         keys, dense = await asyncio.to_thread(self.rank, query)
         stages.append(brain.stage("PDF BM25 and phrase reranking"))
         if dense:
             stages.append(brain.stage("PDF vector retrieval", self.semantic.label))
-        result = None
+        chosen = self.offline(query, keys, dense)
+        mood = None
         if keys and os.getenv("GEMINI_API_KEY"):
-            result = await self.select(q, previous, query, keys, stages)
-        chosen, mood = (
-            result if result is not None else (self.offline(query, keys, dense), None)
-        )
+            if self.confident(query, chosen, dense):
+                stages.append(brain.stage("Local PDF evidence"))
+            else:
+                # Include complementary rows before filling spare slots by rank.
+                shortlist = list(dict.fromkeys([*chosen, *keys]))[:4]
+                result = await self.select(q, previous, query, shortlist, stages)
+                if result is not None:
+                    chosen, mood = result
         if not chosen:
             return {"category": "Unanswered", "answer": brain.MISSING}, mood
         docs = [self.docs[k] for k in chosen]

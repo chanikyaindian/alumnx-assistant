@@ -89,3 +89,18 @@ def test_bounded_selection(evidence, monkeypatch, ids):
         assert "Robotics lab" in turn["answer"] and "p. 9" in turn["sources"][0]
     else:
         assert turn["answer"] == brain.MISSING and not turn["sources"]
+
+
+def test_selective_verification(evidence, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    evidence.semantic.scores = lambda _: {"unique": 0.72}
+    evidence.semantic.label = "test"
+
+    async def unexpected(*args):
+        pytest.fail("Confident answers and unsupported requests should stay local")
+
+    monkeypatch.setattr(brain, "structured", unexpected)
+    for q in ("Friday robotics lab workshops?", "Workshop refund policy?"):
+        turn = asyncio.run(main.respond(q, [], evidence=evidence))
+        assert turn["usage"]["input"] == 0
+        assert bool(turn["sources"]) == ("lab" in q)

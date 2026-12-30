@@ -230,3 +230,27 @@ def test_shared_workers(model, monkeypatch, overview):
         assert b.delete(path).status_code == 200
         assert a.post(path, content="Show my skills").json()["profile"] is None
         assert b.delete(path).status_code == 200
+
+
+def test_comparison_and_deadline_rows(overview):
+    from types import SimpleNamespace
+
+    from app.pdf_rag import PDFRag, normalize, terms
+
+    rag = PDFRag(SimpleNamespace(docs=overview))
+    for question, expected in [
+        (
+            "Which plans include personal referrals and mock interviews?",
+            ["Personal referral", "mock interviews"],
+        ),
+        (
+            "Talent Hunt deadlines, 2 January and 3 January?",
+            ["23:59:59", "Submit your Agent Architecture", "Submit deliverables"],
+        ),
+    ]:
+        q = normalize(question)
+        keys = rag.related_rows(
+            q, set(terms(q)), next(k for k, d in overview.items() if d["page"] == 16)
+        )
+        text = " ".join(overview[k]["answer"] for k in keys)
+        assert all(item in text for item in expected)
