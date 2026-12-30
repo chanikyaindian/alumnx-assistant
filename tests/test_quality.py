@@ -322,3 +322,14 @@ def test_provider_usage_preserved_for_invalid_model_text(monkeypatch):
     assert main.totals(usage)["input"] == 20
     assert main.totals(usage)["output"] == 11
     assert usage[-1]["model"] == "Local fallback"
+
+
+@pytest.mark.parametrize(
+    "key,required",
+    [("curriculum", "LangChain"), ("tools", "Ragas"), ("accelerator", "programming")],
+)
+def test_sentence_selection_preserves_requirements_and_tool_lists(key, required):
+    # A partial sentence selection can omit an entire second list of facts.
+    answer = brain.render_answer([brain.DOCS[key]], [key], [1])
+    assert required in answer
+    assert answer == brain.DOCS[key]["answer"]

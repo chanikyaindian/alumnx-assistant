@@ -338,6 +338,9 @@ def render_answer(docs, keys, positions):
         or not positions
         or keys[0]
         in {
+            "accelerator",
+            "curriculum",
+            "tools",
             "stories",
             "plans",
             "placement",
