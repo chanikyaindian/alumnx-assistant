@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.db*
+*.sqlite*
+*.log
+tmp/
+*.mp4
+data/source.md
+.idea/
+.vscode/

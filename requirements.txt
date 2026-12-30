@@ -1,0 +1,12 @@
+fastapi==0.136.3
+uvicorn==0.51.0
+python-dotenv==1.1.1
+httpx==0.28.1
+mcp==1.27.2
+pypdf==6.7.5
+olefile==0.47
+defusedxml==0.7.1
+numpy==2.4.6
+onnxruntime==1.26.0
+tokenizers==0.22.2
+huggingface-hub==1.33.0

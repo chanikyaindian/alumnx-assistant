@@ -1,0 +1,52 @@
+[
+  [
+    "A career assistant for Alumnx",
+    "One conversation, three decisions",
+    "A learner wants to choose a program, understand the cost, and find work that fits their skills. Alumnx Assistant brings these questions together in a single conversation. This walkthrough uses a fictional résumé and examples from live searches."
+  ],
+  [
+    "Choosing a program",
+    "Grounded answers",
+    "The first question is about the F D E Accelerator. The assistant retrieves an explanation from the Alumnx knowledge base, including the experience range and programming prerequisite. Each answer includes a section reference, so the learner can check it."
+  ],
+  [
+    "Following the conversation",
+    "Memory across sessions",
+    "The learner can now ask, what does it cost? The assistant remembers the Accelerator, compares the two plans, and makes the limit on placement support clear. SQLite keeps the conversation available when the learner returns in the same browser."
+  ],
+  [
+    "Knowing when to stop",
+    "Missing evidence",
+    "What about a refund? The source does not specify a refund policy. The assistant acknowledges the gap and directs the learner to the team. Gemini selects evidence identifiers, and the server supplies the reviewed facts."
+  ],
+  [
+    "Reading a résumé",
+    "In-memory extraction",
+    "For a job search, attach a résumé in the chat. The server extracts education, experience, roles, and skills. Here it detects a data engineering internship, Python, and SQL. The original file is discarded, and the chat retains a short profile."
+  ],
+  [
+    "Finding the right roles",
+    "Search-only tool access",
+    "The agent calls Alumnx Jobs through M C P. In a live browser test, a search for A I engineer returned five links. The fictional profile also returned five matches. The agent only has access to search operations."
+  ],
+  [
+    "Explaining the ranking",
+    "Two live results from the sample résumé",
+    "One match was Data Engineer at A I Palette. The job page confirmed a zero to two year experience range, which fits the sample candidate. Another was an internship at I Q V I A, with Python and Pandas in common."
+  ],
+  [
+    "Measuring each response",
+    "Usage and estimated cost",
+    "Each response has a usage breakdown. The first reply used local fallback when Gemini was unavailable. The follow up question about fees used two hundred and nine input tokens, and twenty five output tokens. Both are included in the conversation total."
+  ],
+  [
+    "Separating ratings from estimates",
+    "Feedback and analytics",
+    "The learner can rate any reply as happy, neutral, or not happy. For unrated replies, the agent estimates sentiment from recent context. The dashboard presents those sources separately. Changing a rating replaces the previous value without double counting."
+  ],
+  [
+    "Reviewing the design",
+    "A single service with persistent storage",
+    "Fast A P I serves both the interface and the agent. A private browser cookie separates conversations. Operators can inspect topics, satisfaction, and costs without reading private chats. The repository includes the architecture diagram, tests, and a live integration check."
+  ]
+]
