@@ -60,8 +60,25 @@ class Encoder:
         return np.concatenate(blocks)
 
 
+def passages(docs):
+    """Use identical search examples and source text for both vector backends."""
+    phrases = (
+        Path(__file__)
+        .with_name("topics.tsv")
+        .read_text(encoding="utf8")
+        .splitlines()
+    )
+    examples = [row.split("\t", 1) for row in phrases if row]
+    facts = [(k, d["source"] + " " + d["answer"]) for k, d in docs.items()]
+    if not all(key in docs for key, _ in examples):
+        raise ValueError("Unknown evidence ID in topics.tsv")
+    return examples + facts
+
+
 class SemanticIndex:
     """Compute document vectors once. Keep no query text or vectors after scoring."""
+
+    label = "Local MiniLM"
 
     def __init__(self, docs):
         self.docs = docs
@@ -74,16 +91,7 @@ class SemanticIndex:
         if not all((path / f).is_file() for f in FILES):
             self.disabled = True
             return
-        phrases = (
-            Path(__file__)
-            .with_name("topics.tsv")
-            .read_text(encoding="utf8")
-            .splitlines()
-        )
-        examples = [row.split("\t", 1) for row in phrases if row]
-        passages = [(k, d["source"] + " " + d["answer"]) for k, d in self.docs.items()]
-        self.keys, texts = zip(*(examples + passages))
-        assert set(self.keys) == set(self.docs)
+        self.keys, texts = zip(*passages(self.docs))
         encoder = Encoder(path)
         self.matrix = encoder.encode(list(texts))
         self.encoder = encoder

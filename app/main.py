@@ -1,72 +1,37 @@
-"""Same-origin API and private, browser-scoped chat history."""
+"""Same-origin chat API shared by local and scale workers."""
 
 import asyncio
-import hashlib
-import json
 import logging
 import os
 import re
 import secrets
-import sqlite3
-import time
-from collections import Counter, defaultdict, deque
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import brain, jobs
 from .routing import intent
+from .storage import SQLiteStore
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
-DB = Path(os.getenv("DATABASE_PATH", "data/alumnx.db"))
-DB.parent.mkdir(parents=True, exist_ok=True)
-
-
-@asynccontextmanager
-async def lifespan(app):
-    # Build the local index before accepting requests, off the event loop.
-    await asyncio.to_thread(brain.EVIDENCE.semantic.scores, "Alumnx programs")
-    yield
-
-
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+routes = APIRouter()
 for name in ["httpx", "httpcore", "mcp.client.streamable_http", "pypdf"]:
     logging.getLogger(name).disabled = True
 
 
-@contextmanager
-def db():
-    con = sqlite3.connect(DB, timeout=8)
-    con.row_factory = sqlite3.Row
-    try:
-        with con:
-            yield con
-    finally:
-        con.close()
+@asynccontextmanager
+async def local_lifespan(app):
+    app.state.store = SQLiteStore(os.getenv("DATABASE_PATH", "data/alumnx.db"))
+    app.state.evidence = brain.EVIDENCE
+    await asyncio.to_thread(brain.EVIDENCE.semantic.scores, "Alumnx programs")
+    yield
 
 
-def init():
-    with db() as con:
-        con.executescript("""
-        PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS turns(
-          id TEXT PRIMARY KEY, owner TEXT NOT NULL, chat TEXT NOT NULL,
-          created REAL NOT NULL, payload TEXT NOT NULL, feedback TEXT);
-        CREATE INDEX IF NOT EXISTS by_owner ON turns(owner,chat,created);
-        """)
-
-
-init()
-limits = defaultdict(deque)
-locks = [asyncio.Lock() for _ in range(64)]
-
-
-@app.middleware("http")
 async def security(req: Request, call_next):
     owner = req.cookies.get("alumnx", "")
     fresh = not re.fullmatch("[a-f0-9]{64}", owner)
@@ -98,108 +63,55 @@ async def security(req: Request, call_next):
     return res
 
 
-def history(owner, chat):
-    with db() as con:
-        data = con.execute(
-            "SELECT * FROM turns WHERE owner=? AND chat=? ORDER BY created",
-            (owner, chat),
-        )
-        return [
-            dict(
-                json.loads(r["payload"]),
-                id=r["id"],
-                created=r["created"],
-                feedback=r["feedback"],
-            )
-            for r in data
-        ]
-
-
 def totals(stages):
     return {k: round(sum(s[k] for s in stages), 9) for k in ("input", "output", "cost")}
 
 
-def summary(owner):
-    with db() as con:
-        rows = con.execute(
-            "SELECT * FROM turns "
-            + ("WHERE owner=? " if owner else "")
-            + "ORDER BY created",
-            (owner,) if owner else (),
-        )
-        chats = {}
-        for r in rows:
-            t = json.loads(r["payload"])
-            ref = (
-                r["chat"]
-                if owner
-                else hashlib.sha256((r["owner"] + r["chat"]).encode()).hexdigest()[:24]
-            )
-            group = chats.setdefault(
-                ref,
-                dict(
-                    id=ref,
-                    title=t["question"][:68] if owner else "Chat " + ref[:6],
-                    count=0,
-                    human=Counter(),
-                    ai=Counter(),
-                    categories=Counter(),
-                    input=0,
-                    output=0,
-                    cost=0,
-                    models=Counter(),
-                ),
-            )
-            group["updated"] = r["created"]
-            group["count"] += 1
-            group["categories"][t["category"]] += 1
-            if r["feedback"]:
-                group["human"][r["feedback"]] += 1
-            else:
-                group["ai"][t["sentiment"]] += 1
-            group["models"][t["evaluator"]] += 1
-            for k, val in t["usage"].items():
-                group[k] += val
-        return sorted(chats.values(), key=lambda c: -c["updated"])
-
-
-@app.get("/api/health")
-def health():
-    with db() as con:
-        con.execute("SELECT 1 FROM turns LIMIT 1")
+@routes.get("/api/health")
+def health(req: Request):
+    if not req.app.state.store.healthy():
+        raise HTTPException(503, "Storage unavailable.")
     return {"ok": True}
 
 
-@app.get("/api/state")
+@routes.get("/api/ready")
+def ready(req: Request):
+    health(req)
+    index = req.app.state.evidence.semantic
+    if not hasattr(index, "available"):
+        return {"ok": True}
+    if not index.available():
+        raise HTTPException(503, "Check the vector index.")
+    return {"ok": True, "index": index.name}
+
+
+@routes.get("/api/state")
 def state(req: Request):
     return dict(
-        chats=summary(req.state.owner),
+        chats=req.app.state.store.summary(req.state.owner),
         gemini=bool(os.getenv("GEMINI_API_KEY")),
         portal=bool(os.getenv("ALUMNX_MCP_URL")),
     )
 
 
-@app.get("/api/admin")
+@routes.get("/api/admin")
 def admin(req: Request):
     token = os.getenv("ADMIN_TOKEN")
     if not token or not secrets.compare_digest(
         req.headers.get("authorization", "").encode(), ("Bearer " + token).encode()
     ):
         raise HTTPException(403, "Operator access unavailable.")
-    return summary(None)
+    return req.app.state.store.summary(None)
 
 
-@app.get("/api/chat/{chat}")
+@routes.get("/api/chat/{chat}")
 def read(chat: str, req: Request):
-    return history(req.state.owner, chat)
+    return req.app.state.store.history(req.state.owner, chat)
 
 
-@app.delete("/api/chat/{chat}")
+@routes.delete("/api/chat/{chat}")
 def delete(chat: str, req: Request):
-    with db() as con:
-        con.execute(
-            "DELETE FROM turns WHERE owner=? AND chat=?", (req.state.owner, chat)
-        )
+    req.app.state.store.delete(req.state.owner, chat)
     return {"ok": True}
 
 
@@ -207,24 +119,22 @@ class Rating(BaseModel):
     value: str | None = Field(default=None, max_length=16)
 
 
-@app.put("/api/feedback/{turn}")
+@routes.put("/api/feedback/{turn}")
 def rate(turn: str, rating: Rating, req: Request):
     if rating.value is not None and rating.value not in brain.LABELS:
         raise HTTPException(422, "Invalid feedback.")
-    with db() as con:
-        changed = con.execute(
-            "UPDATE turns SET feedback=? WHERE id=? AND owner=?",
-            (rating.value, turn, req.state.owner),
-        )
-        if changed.rowcount == 0:
-            raise HTTPException(404, "Reply unavailable.")
+    if not req.app.state.store.rate(req.state.owner, turn, rating.value):
+        raise HTTPException(404, "Reply unavailable.")
     return {"ok": True}
 
 
-async def respond(q, previous, uploaded=None, *, review=False):
+async def respond(
+    q, previous, uploaded=None, *, review=False, evidence=None, saved_profile=None
+):
+    evidence = evidence or brain.EVIDENCE
     stages = [brain.stage("Context & routing")]
     profile = uploaded or next(
-        (p["profile"] for p in reversed(previous) if p.get("profile")), None
+        (p["profile"] for p in reversed(previous) if p.get("profile")), saved_profile
     )
     mood = brain.sentiment(q, previous)
     evaluator = "Local classifier"
@@ -282,17 +192,19 @@ async def respond(q, previous, uploaded=None, *, review=False):
             answer="You’re welcome! I’m here if you have another question.",
         )
     else:
-        selection = await asyncio.to_thread(brain.resolve, q, previous)
+        selection = await asyncio.to_thread(
+            evidence.select, q, previous, brain.topic_hint
+        )
         data["subject"] = selection.subject
         keys = list(selection.keys)
         stages.append(brain.stage("BM25 retrieval & evidence checks"))
         if selection.semantic:
-            stages.append(brain.stage("Semantic retrieval", "Local MiniLM"))
+            stages.append(brain.stage("Semantic retrieval", evidence.semantic.label))
         candidates = []
         if selection.direct_answer:
             stages.append(brain.stage("Reviewed answer"))
         elif keys and os.getenv("GEMINI_API_KEY"):
-            candidates = await asyncio.to_thread(brain.EVIDENCE.shortlist, q, keys)
+            candidates = await asyncio.to_thread(evidence.shortlist, q, keys)
         elif not keys:
             candidates = list(selection.review)
         positions = ()
@@ -326,23 +238,14 @@ async def respond(q, previous, uploaded=None, *, review=False):
     return data
 
 
-@app.post("/api/chat/{chat}")
+@routes.post("/api/chat/{chat}")
 async def send(chat: str, req: Request, ext: str = "", review: bool = False):
     owner = req.state.owner
     if not re.fullmatch("[a-f0-9]{32}", chat):
         raise HTTPException(400, "Invalid chat.")
-    now = time.monotonic()
-    if len(limits) > 256:
-        for key in list(limits):
-            if not limits[key] or limits[key][-1] < now - 60:
-                del limits[key]
-    for key, cap in [(owner, 20), (req.client.host if req.client else "", 80)]:
-        window = limits[key]
-        while window and window[0] < now - 60:
-            window.popleft()
-        if len(window) >= cap:
-            raise HTTPException(429, "Too many requests. Please wait a minute.")
-        window.append(now)
+    store = req.app.state.store
+    if not await store.allow(owner, req.client.host if req.client else ""):
+        raise HTTPException(429, "Too many requests. Please wait a minute.")
     raw = bytearray()
     async for chunk in req.stream():
         if len(raw) + len(chunk) > (5 * 1024**2 if ext else 6000):
@@ -359,20 +262,29 @@ async def send(chat: str, req: Request, ext: str = "", review: bool = False):
             ) from None
         q = "Match my résumé to jobs"
     else:
-        q = raw.decode("utf8", "replace").strip()
+        q = raw.decode("utf8", "replace").replace("\x00", "").strip()
         if not 1 <= len(q) <= 1200:
             raise HTTPException(422, "Enter a message up to 1,200 characters.")
-    async with locks[int(chat[:4], 16) % len(locks)]:
-        previous = history(owner, chat)
-        data = await respond(q, previous, profile, review=review)
-        ident = secrets.token_hex(16)
-        created = time.time()
-        with db() as con:
-            con.execute(
-                "INSERT INTO turns VALUES(?,?,?,?,?,NULL)",
-                (ident, owner, chat, created, json.dumps(data)),
-            )
-    return dict(data, id=ident, created=created, feedback=None)
+
+    async def answer(previous, saved_profile):
+        return await respond(
+            q,
+            previous,
+            profile,
+            review=review,
+            evidence=req.app.state.evidence,
+            saved_profile=saved_profile,
+        )
+
+    return await store.exchange(owner, chat, answer)
 
 
-app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
+def create_app(lifespan):
+    api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    api.middleware("http")(security)
+    api.include_router(routes)
+    api.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
+    return api
+
+
+app = create_app(local_lifespan)

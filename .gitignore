@@ -13,3 +13,6 @@ tmp/
 data/source.md
 .idea/
 .vscode/
+
+data/qdrant/
+.ruff_cache/

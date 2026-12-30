@@ -1,9 +1,10 @@
 """Subject-aware retrieval with a shared evidence gate for local and model answers."""
 
-from collections import Counter
-from dataclasses import dataclass
-from math import log
 import re
+from collections import Counter, defaultdict
+from dataclasses import dataclass
+from heapq import nlargest
+from math import log
 
 from .language import QueryLanguage
 from .semantic import SemanticIndex
@@ -202,9 +203,9 @@ def context(q, history):
 class EvidenceIndex:
     """BM25 over source headings, reviewed answers and weighted search phrases."""
 
-    def __init__(self, docs):
+    def __init__(self, docs, semantic=None):
         self.docs = docs
-        self.semantic = SemanticIndex(docs)
+        self.semantic = semantic or SemanticIndex(docs)
         self.language = QueryLanguage(docs, set(ALIASES) | set(ALIASES.values()))
         self.records = {
             k: Counter(
@@ -213,30 +214,42 @@ class EvidenceIndex:
             for k, d in docs.items()
         }
         self.df = Counter(w for doc in self.records.values() for w in doc)
-        self.mean = sum(sum(d.values()) for d in self.records.values()) / len(
-            self.records
-        )
+        mean = sum(sum(d.values()) for d in self.records.values()) / len(docs)
+        self.postings = defaultdict(list)
+        self.categories = defaultdict(set)
+        for key, record in self.records.items():
+            self.categories[docs[key]["category"]].add(key)
+            length = sum(record.values()) / mean
+            for word, count in record.items():
+                weight = (
+                    log((len(docs) + 1) / (self.df[word] + 0.5))
+                    * 2.2 * count / (count + 1.2 * (0.25 + 0.75 * length))
+                )
+                self.postings[word].append((key, weight))
+        self.weeks = [k for k in docs if k.startswith("week")]
 
     def rank(self, q):
-        terms = set(tokens(q)) - FILLER
+        """Only visit postings for the requested terms. Keep a bounded shortlist."""
+        scores = Counter()
+        for word in sorted(set(tokens(q)) - FILLER):
+            for key, weight in self.postings.get(word, ()):
+                scores[key] += weight
+        return nlargest(64, ((score, key) for key, score in scores.items()))
 
-        def score(key):
-            record = self.records[key]
-            length = sum(record.values()) / self.mean
-            return sum(
-                log((len(self.docs) + 1) / (self.df[w] + 0.5))
-                * 2.2
-                * record[w]
-                / (record[w] + 1.2 * (0.25 + 0.75 * length))
-                for w in terms
-                if record[w]
-            )
-
-        return sorted(((score(k), k) for k in self.docs), reverse=True)
+    @staticmethod
+    def merge(lexical, semantic):
+        """Semantic-only hits must survive even if BM25 had no matching terms."""
+        seen = {key for _, key in lexical}
+        yield from lexical
+        for key in semantic:
+            if key not in seen:
+                yield 0.0, key
 
     def anchored(self, q, terms, subject):
         """Use document frequency to distinguish a specific fact from a topic word."""
         ranked = self.rank(q)
+        if not ranked:
+            return None
         score, key = ranked[0]
         record = self.records[key]
         group = GROUP_FOR.get(key)
@@ -275,7 +288,7 @@ class EvidenceIndex:
             return key if any(self.df[w] == 1 for w in hits) else None
         # Adjacent documents in the same program share many generic words.
         # Require a substantial margin or a particularly distinctive term.
-        margin = score - ranked[1][0]
+        margin = score - (ranked[1][0] if len(ranked) > 1 else 0)
         if margin < 2 and not any(self.df[w] == 1 for w in hits):
             return None
         if self.docs[key]["category"] == "Projects" and key not in ACC:
@@ -301,7 +314,7 @@ class EvidenceIndex:
         primary = keys[0]
         scope = GROUP_FOR.get(primary)
         category = self.docs[primary]["category"]
-        allowed = {k for k, d in self.docs.items() if d["category"] == category}
+        allowed = self.categories[category].copy()
         allowed.update(GROUPS.get(scope, ()))
         if scope in {"accelerator", "mentorship"} and not contains(
             q, "compare|difference|versus|vs"
@@ -314,7 +327,7 @@ class EvidenceIndex:
             return [primary]
         similarities = self.semantic.scores(question)
         candidates = []
-        for score, key in self.rank(q):
+        for score, key in self.merge(self.rank(q), similarities):
             if key not in allowed or key in keys or key.startswith("week"):
                 continue
             semantic = similarities.get(key, 0)
@@ -331,21 +344,22 @@ class EvidenceIndex:
             return Selection(subject)
         scores = sorted(
             (
-                (0.8 * sims[key] + 0.2 * score / (score + 4), key)
-                for score, key in lexical
+                (0.8 * sims.get(key, 0) + 0.2 * score / (score + 4), key)
+                for score, key in self.merge(lexical, sims)
             ),
             reverse=True,
         )
-        (best, key), (runner, _) = scores[:2]
+        (best, key) = scores[0]
+        runner = scores[1][0] if len(scores) > 1 else 0
         literal = bool(qualifiers & self.records[key].keys())
-        similarity = sims[key]
+        similarity = sims.get(key, 0)
         if best - runner < 0.045 or similarity < (0.49 if literal else 0.56):
             # Borderline paraphrases need explicit model confirmation. Never
             # treat these candidates as local answers when Gemini is unavailable.
             review = tuple(
                 k
                 for score, k in scores[:4]
-                if sims[k] >= 0.34
+                if sims.get(k, 0) >= 0.34
                 and best - score <= 0.16
                 and not k.startswith("week")
                 and (subject not in GROUPS or k in GROUPS[subject])
@@ -613,8 +627,8 @@ class EvidenceIndex:
             if terms:
                 matching = [
                     key
-                    for key in self.records
-                    if key.startswith("week") and terms.issubset(self.records[key])
+                    for key in self.weeks
+                    if terms.issubset(self.records[key])
                 ]
                 if len(matching) == 1:
                     return choose(matching[0])
@@ -886,6 +900,8 @@ class EvidenceIndex:
         if first:
             top = first
         else:
+            if not ranked:
+                return self.hybrid(question, q, subject, ranked, qualifiers)
             score, top = ranked[0]
             if (
                 score < 3.0

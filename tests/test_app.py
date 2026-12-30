@@ -25,9 +25,7 @@ HEAD = {"x-alumnx": "1"}
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "DB", tmp_path / "test.db")
-    main.init()
-    main.limits.clear()
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "test.db"))
     with TestClient(main.app, headers=HEAD) as c:
         yield c
 

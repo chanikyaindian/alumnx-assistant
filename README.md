@@ -1,4 +1,21 @@
-# Alumnx Assistant
+# Alumnx Assistant · experimental scale backend
+
+This branch adds a Qdrant retrieval service, versioned Gemini system prompts and a shared PostgreSQL chat store. [Read the architecture and run guide](docs/Scale.md) for the flowchart, local database setup and multi-worker tests. The hosted link below points to the original app.
+
+## Try the experiment
+
+On Windows with Python 3.11, run these commands from this checkout.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-scale.txt
+.\.venv\Scripts\python.exe -m scripts.setup_semantic
+.\Start-Scale.cmd
+```
+
+Open [localhost on port 8766](http://127.0.0.1:8766). The preview uses persistent embedded Qdrant and its own SQLite database. With a prepared virtual environment, only the last command is needed. To share state across workers, follow [Multiple workers](docs/Scale.md#multiple-workers).
+
+## Original application
 
 [Open the live app](https://chanikyaindian--alumnx-assistant-web.us-east.modal.run) · [Architecture flow](docs/Architecture-Flow.pdf) · [Test results](docs/Evaluation.md)
 
@@ -6,7 +23,7 @@ No login is required. After a period of inactivity the first request may take a 
 
 A web chat for prospective Alumnx learners. Ask about programs and cohorts, compare fees, upload a résumé, or search the Alumnx Jobs portal. Users can reopen chats, rate answers and inspect model costs. The analytics screen separates user ratings from inferred sentiment.
 
-## Quick start
+## Original quick start
 
 Python 3.11 is the tested runtime. The FastAPI server also serves the UI. There is no frontend install or database setup.
 
@@ -62,7 +79,7 @@ Without a model key, reviewed knowledge answers and local sentiment still work. 
 4. Choose Happy, Neutral or Not happy on a reply. Click again to clear it. Analytics shows human ratings, predicted sentiment for unrated replies, topics, costs and per-chat totals. Select a row for more detail. In **Analytics**, select **Operator view** and enter the value of ADMIN_TOKEN from the private .env for cross-browser totals. The dashboard uses pseudonymous chat IDs and omits messages and profiles.
 5. Use the trash icon next to a chat to delete its turns, profile and feedback.
 
-## Architecture and decisions
+## Original architecture and decisions
 
 [Flowchart](docs/Architecture.pdf) · [Walkthrough script](scripts/walkthrough.json)
 
