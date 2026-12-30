@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import re
 import secrets
 import statistics
 import subprocess
@@ -21,6 +22,41 @@ from dotenv import dotenv_values
 
 ROOT = Path(__file__).resolve().parents[1]
 BANK = "scripts/evaluation.txt"
+EDGE_BANK = "scripts/edge_cases.txt"
+
+
+def load_cases(baseline, edge):
+    bank = EDGE_BANK if edge else BANK
+    for name in (BANK, "app/knowledge.tsv", "app/topics.tsv", "scripts/benchmark.py"):
+        if (baseline / name).read_bytes() != (ROOT / name).read_bytes():
+            raise ValueError(f"Different benchmark inputs: {name}")
+    cases = [
+        row.split("|") for row in (ROOT / bank).read_text(encoding="utf8").splitlines()
+    ]
+
+    def norm(q):
+        return re.sub("[^a-z0-9]+", " ", q.lower()).strip()
+
+    prompts = [norm(q) for _, _, q in cases]
+    if len(cases) != (40 if edge else 70) or len(set(prompts)) != len(cases):
+        raise ValueError("Wrong size or repeated question")
+    if edge:
+        previous = set()
+        for name in (
+            BANK,
+            "scripts/benchmark.txt",
+            "scripts/holdout.txt",
+            "tests/knowledge_cases.tsv",
+            "app/topics.tsv",
+        ):
+            for row in (ROOT / name).read_text(encoding="utf8").splitlines():
+                previous.add(norm(row.split("|")[-1].split("\t")[-1]))
+        if previous.intersection(prompts):
+            raise ValueError("Edge bank overlaps a previous question")
+        for i, (group, _, _) in enumerate(cases):
+            if group == "follow-up" and (not i or cases[i - 1][0] != "context"):
+                raise ValueError("Follow-up requires an immediately preceding context")
+    return cases, hashlib.sha256((ROOT / bank).read_bytes()).hexdigest()
 
 
 async def worker(version):
@@ -36,22 +72,33 @@ async def worker(version):
     api_key = os.environ.pop("GEMINI_API_KEY", "")
     os.environ["GEMINI_API_KEY"] = ""
     async with app.router.lifespan_context(app):
+        session = None
 
-        async def request(question):
-            # Independent synthetic browser and source address per test case.
-            transport = httpx.ASGITransport(
-                app=app, client=("bench-" + secrets.token_hex(12), 8080)
-            )
+        async def request(question, follow=False):
+            nonlocal session
+            if follow:
+                owner, host, chat = session
+            else:
+                host, chat = "bench-" + secrets.token_hex(12), secrets.token_hex(16)
+            transport = httpx.ASGITransport(app=app, client=(host, 8080))
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://benchmark"
+                transport=transport,
+                base_url="http://benchmark",
+                cookies={"alumnx": owner} if follow else None,
             ) as client:
-                url = "/api/chat/" + secrets.token_hex(16)
+                url = "/api/chat/" + chat
                 start = time.perf_counter_ns()
                 res = await client.post(
                     url, headers={"x-alumnx": "1"}, content=question
                 )
                 ms = (time.perf_counter_ns() - start) / 1e6
                 res.raise_for_status()
+                if not follow:
+                    session = (client.cookies["alumnx"], host, chat)
+                else:
+                    history = (await client.get(url)).raise_for_status().json()
+                    if len(history) != 2 or history[-1]["question"] != question:
+                        raise RuntimeError("Conversation was not retained")
                 return res.json(), ms
 
         warm, _ = await request("How do I catch a recruiter's eye with my work?")
@@ -63,7 +110,7 @@ async def worker(version):
         for line in sys.stdin:
             case = json.loads(line)
             os.environ["GEMINI_API_KEY"] = api_key if case["mode"] == "live" else ""
-            turn, ms = await request(case["question"])
+            turn, ms = await request(case["question"], case["group"] == "follow-up")
             result = dict(
                 version=version,
                 ms=ms,
@@ -108,13 +155,7 @@ def serve(stack, version, folder, env):
 
 def compare(args):
     baseline = args.main.resolve()
-    for name in (BANK, "app/knowledge.tsv", "app/topics.tsv", "scripts/benchmark.py"):
-        if (baseline / name).read_bytes() != (ROOT / name).read_bytes():
-            raise ValueError(f"Different benchmark inputs: {name}")
-    cases = [
-        row.split("|") for row in (ROOT / BANK).read_text(encoding="utf8").splitlines()
-    ]
-    assert len(cases) == 70 and len({row[2] for row in cases}) == len(cases)
+    cases, fingerprint = load_cases(baseline, args.edge)
     config = {**dotenv_values(baseline / ".env"), **os.environ}
     env = dict(
         os.environ,
@@ -143,6 +184,8 @@ def compare(args):
         env["GEMINI_API_KEY"] = config.get("GEMINI_API_KEY") or ""
         if not env["GEMINI_API_KEY"]:
             raise ValueError("Missing Gemini configuration")
+    if args.out is None:
+        args.out = ROOT / "tmp" / ("edge.jsonl" if args.edge else "paired.jsonl")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         scratch = stack.enter_context(tempfile.TemporaryDirectory())
@@ -173,7 +216,8 @@ def compare(args):
                     question=q,
                     expected=expected,
                     model=env["GEMINI_MODEL"],
-                    bank_sha256=hashlib.sha256((ROOT / BANK).read_bytes()).hexdigest(),
+                    bank_sha256=fingerprint,
+                    bank_size=len(cases),
                 )
                 for v in (
                     ("main", "scale") if (n + repeat) % 2 == 0 else ("scale", "main")
@@ -241,6 +285,9 @@ def report(path):
     rows = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
     if not rows or len({(r["bank_sha256"], r["model"]) for r in rows}) != 1:
         raise ValueError("Expected one non-empty run with one question bank and model.")
+    size = rows[0].get("bank_size", 70)
+    if any(row.get("bank_size", 70) != size for row in rows):
+        raise ValueError("Different question bank sizes")
     output = {"model": rows[0]["model"]}
     for mode in sorted({r["mode"] for r in rows}):
         pairs = {}
@@ -255,7 +302,7 @@ def report(path):
         expected_pairs = {
             (repeat, number)
             for repeat in range(1, max(k[0] for k in pairs) + 1)
-            for number in range(1, 71)
+            for number in range(1, size + 1)
         }
         if set(pairs) != expected_pairs or any(
             set(pair) != {"main", "scale"}
@@ -286,7 +333,12 @@ if __name__ == "__main__":
     parser.add_argument("--worker", choices=("main", "scale"), help=argparse.SUPPRESS)
     parser.add_argument("--main", type=Path, default=ROOT.parent / "alumnx")
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--out", type=Path, default=ROOT / "tmp" / "paired.jsonl")
+    parser.add_argument("--out", type=Path)
+    parser.add_argument(
+        "--edge",
+        action="store_true",
+        help="Run edge cases including contextual follow-ups",
+    )
     parser.add_argument(
         "--live", action="store_true", help="Also make metered Gemini calls"
     )

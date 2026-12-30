@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts.compare_backends import metrics, report
+from scripts.compare_backends import ROOT, load_cases, metrics, report
 
 
 def observation(n, version):
@@ -34,6 +34,36 @@ def test_metrics_keep_slow_outliers_and_use_nearest_rank():
     assert result["passed"] == 19
     assert result["tokens"] == 100
     assert result["configured_usd"] == 0.002
+
+
+def test_edge_bank_is_distinct_and_followups_are_paired():
+    questions, fingerprint = load_cases(ROOT, True)
+    original, original_fingerprint = load_cases(ROOT, False)
+    assert len(questions) == 40 and len(original) == 70
+    assert fingerprint != original_fingerprint
+    assert sum(expected == "-" for _, expected, _ in questions) == 16
+    assert [i for i, (group, _, _) in enumerate(questions) if group == "follow-up"] == [
+        33,
+        35,
+        37,
+        39,
+    ]
+
+
+def test_edge_report_uses_bank_size_and_rejects_mismatched_labels(tmp_path, capsys):
+    rows = [
+        dict(observation(i, v), bank_size=40, expected="fact")
+        for i in range(1, 41)
+        for v in ("main", "scale")
+    ]
+    path = tmp_path / "edge.jsonl"
+    path.write_text("\n".join(map(json.dumps, rows)), encoding="utf8")
+    report(path)
+    assert json.loads(capsys.readouterr().out)["live"]["main"]["requests"] == 40
+    rows[-1]["expected"] = "-"
+    path.write_text("\n".join(map(json.dumps, rows)), encoding="utf8")
+    with pytest.raises(ValueError, match="mismatched"):
+        report(path)
 
 
 def test_matched_usage_and_incomplete_runs(tmp_path, capsys):
