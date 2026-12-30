@@ -100,6 +100,8 @@ A turn holds a pooled connection while awaiting Gemini or MCP. The default limit
 
 ## Verification
 
+See the [paired backend comparison](Backend-comparison.md) for latency, accuracy, tokens, pricing and reproduction commands.
+
 Install the scale dependencies and `requirements-dev.txt`, then run
 
 ```sh
