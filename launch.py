@@ -15,7 +15,7 @@ def main():
 
     prepare_index()
     config = uvicorn.Config(
-        "app.scale:app", host="127.0.0.1", port=8766, access_log=False
+        "app.main:app", host="127.0.0.1", port=8766, access_log=False
     )
     server = uvicorn.Server(config)
 

@@ -10,3 +10,7 @@ numpy==2.4.6
 onnxruntime==1.26.0
 tokenizers==0.22.2
 huggingface-hub==1.33.0
+qdrant-client==1.16.2
+psycopg[binary]==3.3.4
+psycopg-pool==3.3.0
+pdfplumber==0.11.8

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from app.semantic import FILES, MODEL, REVISION, model_path
+from app.rag.semantic import FILES, MODEL, REVISION, Encoder, model_path
 
 
 def prepare():
@@ -22,7 +22,7 @@ def prepare():
             raise RuntimeError(
                 "Set MINILM_PATH to the downloaded snapshot or unset it to use the default cache."
             )
-    from app import brain, rerank
+    from app.rag import rerank
 
     if rerank.load() is None:
         from huggingface_hub import snapshot_download
@@ -37,10 +37,10 @@ def prepare():
         if rerank.load() is None:
             raise RuntimeError("Offline reranker files unavailable.")
 
-    matches = brain.EVIDENCE.semantic.scores("What are the teaching hours?")
-    if len(matches) != len(brain.DOCS):
-        raise RuntimeError("Check model files, dependencies and SEMANTIC_SEARCH.")
-    print("Local MiniLM ready for", len(matches), "knowledge entries.")
+    probe = Encoder(directory).encode(["What are the teaching hours?"])
+    if probe.shape != (1, 384):
+        raise RuntimeError("Unexpected MiniLM embedding shape.")
+    print("MiniLM encoder and offline reranker ready.")
 
 
 if __name__ == "__main__":

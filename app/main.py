@@ -1,4 +1,4 @@
-"""Same-origin chat API shared by local and scale workers."""
+"""Same-origin API for embedded and shared PDF retrieval."""
 
 import asyncio
 import logging
@@ -6,30 +6,73 @@ import os
 import re
 import secrets
 from contextlib import asynccontextmanager
-from pathlib import Path
 
-from dotenv import load_dotenv
+import httpx
 from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from psycopg import OperationalError
+from psycopg_pool import PoolTimeout, TooManyRequests
 from pydantic import BaseModel, Field
 
-from . import brain, jobs, provider
-from .routing import intent
-from .storage import SQLiteStore
+from app.config import ROOT, load_settings, use_openai
+from app.database.postgres import PostgresStore
+from app.database.storage import SQLiteStore
+from app.providers import client as provider
+from app.rag.pdf_rag import PDFRag
+from app.rag.pdf_source import pdf_index
+from app.rag.vector import client
+from app.services import jobs, sentiment
+from app.services.chat import respond
 
-ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(ROOT / ".env")
+load_settings()
 routes = APIRouter()
 for name in ["httpx", "httpcore", "mcp.client.streamable_http", "pypdf"]:
     logging.getLogger(name).disabled = True
 
 
 @asynccontextmanager
-async def local_lifespan(app):
-    app.state.store = SQLiteStore(os.getenv("DATABASE_PATH", "data/alumnx.db"))
-    app.state.evidence = brain.EVIDENCE
-    await asyncio.to_thread(brain.EVIDENCE.semantic.scores, "Alumnx programs")
-    yield
+async def lifespan(app):
+    dsn = os.getenv("ALUMNX_POSTGRES_DSN")
+    if bool(dsn) != bool(os.getenv("QDRANT_URL")):
+        raise RuntimeError(
+            "Set both ALUMNX_POSTGRES_DSN and QDRANT_URL for shared mode."
+        )
+    async with (
+        httpx.AsyncClient(
+            timeout=httpx.Timeout(17, connect=3),
+            limits=httpx.Limits(
+                max_connections=15, max_keepalive_connections=5, keepalive_expiry=45
+            ),
+        ) as http_client,
+        storage(app, dsn),
+    ):
+        app.state.http_client = http_client
+        yield
+
+
+@asynccontextmanager
+async def storage(app, dsn):
+    with client() as db:
+        index = await asyncio.to_thread(pdf_index, db)
+        if not await asyncio.to_thread(index.ready):
+            raise RuntimeError(
+                "Run python -m scripts.index_knowledge before starting workers."
+            )
+        app.state.evidence = await asyncio.to_thread(PDFRag, index)
+        if dsn:
+            store = PostgresStore(dsn, int(os.getenv("ALUMNX_POOL_SIZE", "8")))
+            try:
+                await asyncio.to_thread(store.open)
+                app.state.store = store
+                yield
+            finally:
+                await asyncio.to_thread(store.close)
+        else:
+            app.state.store = SQLiteStore(
+                os.getenv("SCALE_SQLITE_PATH") or "data/preview.db"
+            )
+            yield
 
 
 async def security(req: Request, call_next):
@@ -39,10 +82,8 @@ async def security(req: Request, call_next):
         owner = secrets.token_hex(32)
     req.state.owner = owner
     if req.method not in ("GET", "HEAD") and req.headers.get("x-alumnx") != "1":
-        from fastapi.responses import JSONResponse
-
         return JSONResponse({"detail": "Use the chat interface."}, status_code=403)
-    token = provider.transport.set(getattr(req.app.state, "gemini", None))
+    token = provider.transport.set(req.app.state.http_client)
     try:
         res = await call_next(req)
     finally:
@@ -67,10 +108,6 @@ async def security(req: Request, call_next):
     return res
 
 
-def totals(stages):
-    return {k: round(sum(s[k] for s in stages), 9) for k in ("input", "output", "cost")}
-
-
 @routes.get("/api/health")
 def health(req: Request):
     if not req.app.state.store.healthy():
@@ -82,8 +119,6 @@ def health(req: Request):
 def ready(req: Request):
     health(req)
     index = req.app.state.evidence.semantic
-    if not hasattr(index, "available"):
-        return {"ok": True}
     if not index.available():
         raise HTTPException(503, "Check the vector index.")
     return {"ok": True, "index": index.name}
@@ -94,9 +129,7 @@ def state(req: Request):
     return {
         "chats": req.app.state.store.summary(req.state.owner),
         "gemini": bool(os.getenv("GEMINI_API_KEY")),
-        "rag_provider": "OpenAI"
-        if os.getenv("RAG_PROVIDER", "").lower() == "openai"
-        else "Gemini",
+        "rag_provider": "OpenAI" if use_openai() else "Gemini",
         "portal": bool(os.getenv("ALUMNX_MCP_URL")),
     }
 
@@ -128,133 +161,11 @@ class Rating(BaseModel):
 
 @routes.put("/api/feedback/{turn}")
 def rate(turn: str, rating: Rating, req: Request):
-    if rating.value is not None and rating.value not in brain.LABELS:
+    if rating.value is not None and rating.value not in sentiment.LABELS:
         raise HTTPException(422, "Invalid feedback.")
     if not req.app.state.store.rate(req.state.owner, turn, rating.value):
         raise HTTPException(404, "Reply unavailable.")
     return {"ok": True}
-
-
-async def respond(
-    q, previous, uploaded=None, *, review=False, evidence=None, saved_profile=None
-):
-    evidence = evidence or brain.EVIDENCE
-    stages = [brain.stage("Context & routing")]
-    profile = uploaded or next(
-        (p["profile"] for p in reversed(previous) if p.get("profile")), saved_profile
-    )
-    mood = brain.sentiment(q, previous)
-    evaluator = "Local classifier"
-    route = ("resume", "") if uploaded else intent(q, previous, profile)
-    data = {
-        "question": q,
-        "topic": "",
-        "sources": [],
-        "jobs": [],
-        "profile": uploaded,
-        "stages": stages,
-    }
-    if route:
-        mode, query = route
-        data["query"] = query
-        data["category"] = "Résumé" if mode != "search" else "Job search"
-        if uploaded:
-            stages.append(brain.stage("Résumé extraction"))
-            if review:
-                profile = await brain.review_skills(profile, stages)
-                data["profile"] = profile
-        if mode == "profile" and profile:
-            data["answer"] = "Here’s the profile from your last upload."
-            data["profile"] = profile
-        elif not query and not profile:
-            data["answer"] = (
-                "Attach a PDF or Word résumé for personalised matches, or tell me a role, like “Find Python developer jobs”."
-            )
-        else:
-            data["jobs"], data["answer"] = await jobs.search(query, profile)
-            stages.extend(
-                [
-                    brain.stage(
-                        "Alumnx Jobs",
-                        "MCP" if os.getenv("ALUMNX_MCP_URL") else "Disconnected",
-                    ),
-                    brain.stage("Match ranking"),
-                ]
-            )
-            data["portal"] = True
-    elif re.fullmatch(
-        r"(?i)(hi|hello|hey|help|good (morning|evening|afternoon)|what can you do)[!.? ]*",
-        q,
-    ):
-        data.update(
-            category="General",
-            answer="Hi! Ask me about Alumnx courses, career paths or alumni. You can also search for jobs by title or attach a résumé.",
-        )
-    elif re.fullmatch(
-        r"(?i)(thanks?|thank you|great|perfect|awesome|ok|nice|very helpful|that was helpful)[!. ]*",
-        q,
-    ):
-        data.update(
-            category="General",
-            answer="You’re welcome! I’m here if you have another question.",
-        )
-    elif hasattr(evidence, "answer"):
-        response, rating = await evidence.answer(q, previous, stages)
-        data.update(response)
-        if rating:
-            mood = rating
-            evaluator = (
-                "GPT-6 Luna"
-                if os.getenv("RAG_PROVIDER", "").lower() == "openai"
-                else "Gemini"
-            )
-            if response.get("answer_mode") == "Cache":
-                evaluator += " (cached)"
-    else:
-        selection = await asyncio.to_thread(
-            evidence.select, q, previous, brain.topic_hint
-        )
-        data["subject"] = selection.subject
-        keys = list(selection.keys)
-        stages.append(brain.stage("BM25 retrieval & evidence checks"))
-        if selection.semantic:
-            stages.append(brain.stage("Semantic retrieval", evidence.semantic.label))
-        candidates = []
-        if selection.direct_answer:
-            stages.append(brain.stage("Reviewed answer"))
-        elif keys and os.getenv("GEMINI_API_KEY"):
-            candidates = await asyncio.to_thread(evidence.shortlist, q, keys)
-        elif not keys:
-            candidates = list(selection.review)
-        positions = ()
-        result = (
-            await brain.generate(q, previous, candidates, stages)
-            if candidates
-            else None
-        )
-        if result is not None:
-            keys, mood, positions = result
-            evaluator = (
-                "Gemini (cached)" if stages[-1]["model"] == "Local cache" else "Gemini"
-            )
-        elif not selection.direct_answer:
-            keys = keys[:1]
-        if keys:
-            data["subject"] = brain.subject_for(keys[0])
-            docs = [brain.evidence_for(q, k) for k in keys]
-            data.update(
-                category=docs[0]["category"],
-                topic=keys[0],
-                answer=selection.direct_answer
-                or brain.render_answer(docs, keys, positions),
-                sources=[d["source"] for d in docs],
-            )
-        else:
-            data.update(category="Unanswered", answer=brain.MISSING)
-    if evaluator == "Local classifier":
-        stages.append(brain.stage("Contextual sentiment", evaluator))
-    data.update(sentiment=mood, evaluator=evaluator, usage=totals(stages))
-    return data
 
 
 @routes.post("/api/chat/{chat}")
@@ -298,12 +209,20 @@ async def send(chat: str, req: Request, ext: str = "", review: bool = False):
     return await store.exchange(owner, chat, answer)
 
 
-def create_app(lifespan):
+async def unavailable(request, error):
+    return JSONResponse(
+        {"detail": "Storage is busy or unavailable. Please retry."}, status_code=503
+    )
+
+
+def create_app():
     api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     api.middleware("http")(security)
     api.include_router(routes)
     api.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
+    for error in (OperationalError, PoolTimeout, TooManyRequests):
+        api.add_exception_handler(error, unavailable)
     return api
 
 
-app = create_app(local_lifespan)
+app = create_app()

@@ -19,10 +19,7 @@ credentials = modal.Secret.from_name(
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .add_local_file(ROOT / "requirements.txt", "/root/requirements.txt", copy=True)
-    .add_local_file(
-        ROOT / "requirements-scale.txt", "/root/requirements-scale.txt", copy=True
-    )
-    .run_commands("cd /root && python -m pip install -r requirements-scale.txt")
+    .run_commands("cd /root && python -m pip install -r requirements.txt")
     .add_local_dir(
         ROOT / "app", "/root/app", copy=True, ignore=["**/__pycache__/**", "*.pyc"]
     )
@@ -77,7 +74,7 @@ def snapshot(source, target):
 @modal.concurrent(max_inputs=8)
 @modal.asgi_app()
 def web():
-    from app.scale import app as assistant
+    from app.main import app as assistant
 
     if os.environ.get("ALUMNX_POSTGRES_DSN"):
         return assistant

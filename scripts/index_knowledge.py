@@ -1,13 +1,12 @@
-"""Run once before starting scale workers, or after editing the corpus or encoder."""
+"""Run once before starting workers, or after editing the corpus or encoder."""
 
-from dotenv import load_dotenv
-
-from app.pdf_source import pdf_index
-from app.vector import client
+from app.config import load_settings
+from app.rag.pdf_source import pdf_index
+from app.rag.vector import client
 
 
 def main():
-    load_dotenv()
+    load_settings()
     with client() as db:
         index = pdf_index(db, build=True)
         index.build()

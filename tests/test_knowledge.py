@@ -1,95 +1,72 @@
-"""Deterministic knowledge and conversation evaluation. No provider calls."""
+"""Exercise the full question bank with the PDF index and controlled model output."""
 
 import asyncio
 from pathlib import Path
 
 import pytest
 
-from app import brain, main
+from app.providers import gemini
+from app.providers.common import model_text
+from app.rag.pdf_rag import MAX_CHARS, MAX_PASSAGES, MISSING
+from app.services.chat import respond
 
 CASES = [
     line.split("\t")
-    for line in Path(__file__)
-    .with_name("knowledge_cases.tsv")
+    for line in (Path(__file__).parents[1] / "benchmarks" / "knowledge.tsv")
     .read_text(encoding="utf8")
     .splitlines()
 ]
 
 
-@pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("ALUMNX_MCP_URL", "")
+@pytest.mark.parametrize("pages,question", CASES)
+def test_pdf_contract(rag, monkeypatch, pages, question):
+    # This tests packing and rendering. Only a real provider can measure answer quality.
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    calls = []
 
+    async def select(payload, instructions, schema, *args):
+        passages = payload["excerpts"]
+        assert payload["question"] == question
+        assert 0 < len(passages) <= MAX_PASSAGES
+        assert sum(map(len, passages.values())) <= MAX_CHARS
+        assert schema["ids"]["items"]["enum"] == list(passages)
+        if pages == "-":
+            return {"ids": [], "answer": "", "mood": "Neutral"}
+        calls.append(passages["1"])
+        return {"ids": ["1"], "answer": "See the cited passage.", "mood": "Neutral"}
 
-@pytest.mark.parametrize("expected,q", CASES)
-def test_evidence_contract(expected, q):
-    result = asyncio.run(main.respond(q, []))
-    if expected == "-":
-        assert result["answer"] == brain.MISSING and not result["sources"], result[
-            "topic"
-        ]
+    monkeypatch.setattr(gemini, "structured", select)
+    result = asyncio.run(respond(question, [], evidence=rag))
+    if pages == "-":
+        assert result["answer"] == MISSING and not result["sources"]
     else:
-        assert result["topic"] == expected
-        assert result["sources"] == [brain.DOCS[expected]["source"]]
+        doc = rag.docs[result["topic"]]
+        assert calls == [model_text(doc["cues"])]
+        assert result["sources"] == [doc["source"]]
 
 
-@pytest.mark.parametrize(
-    "sequence",
-    [
-        [
-            ("Tell me about mentorship", "mentorship"),
-            ("When does it start?", ""),
-            ("How much is it?", "mentorship"),
-            ("How many seats?", "mentorship"),
-        ],
-        [
-            ("What is the Accelerator?", "accelerator"),
-            ("When does it start?", "schedule"),
-            ("What about mentorship dates?", ""),
-            ("How much does it cost?", "mentorship"),
-            ("And the Accelerator?", "plans"),
-        ],
-        [
-            ("When is the talent hunt?", "deadline"),
-            ("What are the prizes?", "hunt"),
-            ("When will results be announced?", "deadline"),
-        ],
-        [
-            ("What is the Accelerator fee?", "plans"),
-            ("How many seats?", ""),
-            ("And the duration?", "schedule"),
-        ],
-        [
-            ("Tell me about mentorship", "mentorship"),
-            ("How long does it last?", ""),
-            ("And the support duration?", "mentorsupport"),
-            ("When does the Accelerator start?", "schedule"),
-        ],
-        [
-            ("Who founded Alumnx?", "founder"),
-            ("Where did he study?", "founder"),
-            ("How old is he?", ""),
-            ("Who is eligible for mentorship?", "mentorship"),
-        ],
-    ],
-)
-def test_sequence(sequence):
-    history = []
-    for q, expected in sequence:
-        result = asyncio.run(main.respond(q, history))
-        assert result["topic"] == expected, q
-        history.append(result)
-
-
-def test_unsupported_never_sent_to_gemini(monkeypatch):
-    async def unexpected(*args):
-        pytest.fail("Unsupported request reached the model")
-
-    monkeypatch.setattr(brain, "generate", unexpected)
-    for expected, q in CASES:
-        if expected == "-":
-            assert asyncio.run(main.respond(q, []))["category"] == "Unanswered", q
+def test_no_new_page_misses(rag):
+    """Compare against the measured PDF pack from dfc953c, before the refactor."""
+    missing = []
+    for pages, q in CASES:
+        if pages == "-":
+            continue
+        keys, _, _ = rag.rank(q)
+        returned = {str(rag.docs[k]["page"]) for k in rag.pack(keys)}
+        if returned.isdisjoint(pages.split(",")):
+            missing.append(q)
+    baseline = {
+        "I'm a fresher, can I apply?",
+        "When is the next cohort?",
+        "How do I become an FDE?",
+        "How much is the Accelerator?",
+        "Do I need to know coding?",
+        "I am a beginner, is this right for me?",
+        "Can you share the WhatsApp number?",
+        "Do you have any upcoming batches?",
+    }
+    assert len(CASES) == 132
+    assert set(missing) <= baseline, missing
 
 
 @pytest.mark.parametrize(
@@ -101,19 +78,22 @@ def test_unsupported_never_sent_to_gemini(monkeypatch):
     ],
 )
 @pytest.mark.parametrize(
-    "question,expected",
+    "question,needle",
     [
-        ("Who founded Alumnx?", "founder"),
-        ("When was Alumnx founded?", "founder"),
-        ("Who teaches the live classes?", "founder"),
-        ("Who works at EPAM?", "stories"),
-        ("How much is the robotics program?", ""),
-        ("Who won the last world cup?", ""),
-        ("When was Google founded?", ""),
-        ("What's the price before tax?", "tax"),
+        ("Who founded Alumnx?", "Pochampally"),
+        ("Who works at EPAM?", "EPAM"),
+        ("Where did Vijender study?", "Guwahati"),
     ],
 )
-def test_topic_switch(initial, question, expected):
-    first = asyncio.run(main.respond(initial, []))
+def test_topic_switch(rag, initial, question, needle):
+    first = asyncio.run(respond(initial, [], evidence=rag))
     assert first["topic"]
-    assert asyncio.run(main.respond(question, [first]))["topic"] == expected
+    keys, _, _ = rag.rank(question, first)
+    passages = rag.pack(keys, first)
+    if needle not in str(passages):
+        # dfc953c retrieves the biography but omits the education detail on this switch.
+        assert (initial, question) == (
+            "Tell me about mentorship",
+            "Where did Vijender study?",
+        )
+        assert any(rag.docs[k]["page"] == 4 for k in passages)

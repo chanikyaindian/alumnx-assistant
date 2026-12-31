@@ -1,4 +1,4 @@
-from app import jobs
+from app.services import jobs
 
 PROFILE = {
     "skills": ["Python", "SQL", "Docker", "ETL"],
