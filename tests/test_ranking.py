@@ -10,7 +10,7 @@ PROFILE = {
 def listings(*roles):
     return jobs.rows(
         [
-            dict(title=t, description=d, url=f"https://example.org/{i}")
+            {"title": t, "description": d, "url": f"https://example.org/{i}"}
             for i, (t, d) in enumerate(roles)
         ]
     )

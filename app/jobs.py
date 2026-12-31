@@ -8,8 +8,10 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from .profiles import analyze, degrees, extract, parse_profile, profile_text
 from .routing import MODE
-from .profiles import analyze, parse_profile, extract, profile_text, degrees
+
+__all__ = ["analyze", "parse_profile", "rank", "search"]
 
 KEYWORD = "search_jobs_by_keyword"
 RESUME = "search_jobs_by_resume"
@@ -28,7 +30,7 @@ def arguments(schema, tool, value):
         (
             k
             for k in props
-            if re.search(wanted, k, re.I) and props[k].get("type", "string") == "string"
+            if re.search(wanted, k, re.IGNORECASE) and props[k].get("type", "string") == "string"
         ),
         None,
     )
@@ -89,7 +91,7 @@ def rows(obj):
             r"^.*?\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$",
             "",
             obj.strip(),
-            flags=re.S,
+            flags=re.DOTALL,
         )
         try:
             decoded = json.loads(clean)
@@ -105,7 +107,7 @@ def rows(obj):
             headings = re.findall(
                 r"(?:^|\n)\s*(?:#+\s*)?(?:\d+[.)]|(?:job )?title:)\s*([^\n]+)",
                 part,
-                re.I,
+                re.IGNORECASE,
             )
             links = re.findall(r"\[([^\]]+)\]\($", part)
             lines = [
@@ -116,7 +118,7 @@ def rows(obj):
             title = (headings or links or lines[:1] or [""])[-1].strip()
             title = re.sub(r"^\[|\]\($", "", title)
 
-            def field(label):
+            def field(label, part=part):
                 # MCP may put several labelled fields on one pipe-delimited line.
                 found = re.search(
                     r"(?im)(?:^|\|)[ \t\-•]*" + label + r":[ \t]*([^|\r\n]+)", part
@@ -149,9 +151,9 @@ def experience_fit(profile, title, detail):
     requirement = re.search(
         r"\b(\d{1,2}(?:\.\d+)?)(?:\s*(?:to|[-–—])\s*\d{1,2})?\s*\+?\s*(yrs?|years?|months?)\b",
         detail,
-        re.I,
+        re.IGNORECASE,
     )
-    senior = re.search(r"\b(?:senior|sr|principal|staff|lead|director)\b", title, re.I)
+    senior = re.search(r"\b(?:senior|sr|principal|staff|lead|director)\b", title, re.IGNORECASE)
     if (
         requirement
         and float(requirement[1])
@@ -160,7 +162,7 @@ def experience_fit(profile, title, detail):
     ):
         return -45, f"Experience gap: listing mentions {requirement[0]}"
     if years >= 2 and re.search(
-        r"\b(?:intern|internship|trainee|freshers?)\b", title, re.I
+        r"\b(?:intern|internship|trainee|freshers?)\b", title, re.IGNORECASE
     ):
         return -30, "Listing targets students or fresh graduates"
     if years < 2 and senior:
@@ -170,7 +172,7 @@ def experience_fit(profile, title, detail):
         or re.search(
             r"\b(?:junior|intern|internship|fresher|entry[ -]level|graduate trainee)\b",
             detail,
-            re.I,
+            re.IGNORECASE,
         )
     ):
         return 25, "Early-career role"
@@ -200,12 +202,12 @@ def location_fit(query, item):
     mode = MODE.search(query)
     reason = ""
     if mode:
-        hybrid = re.search(r"\bhybrid\b", detail, re.I)
-        onsite = re.search(r"\bon[ -]?site\b", detail, re.I)
+        hybrid = re.search(r"\bhybrid\b", detail, re.IGNORECASE)
+        onsite = re.search(r"\bon[ -]?site\b", detail, re.IGNORECASE)
         remote = re.search(
             r"\b(?:remote|work from home|wfh)\b(?![\x27\x22]?\s*:\s*(?:false|0))",
             detail,
-            re.I,
+            re.IGNORECASE,
         )
         requested = mode[1].lower()
         if requested == "hybrid":
@@ -224,12 +226,12 @@ def location_fit(query, item):
                 or re.search(
                     r"\b(?:not|no|non|isn't)[ -]+(?:fully )?(?:remote|wfh|work from home)\b",
                     detail,
-                    re.I,
+                    re.IGNORECASE,
                 )
             ):
                 return None
             reason = "Remote"
-    city = re.search(r"\bin (.+)$", MODE.sub("", query).strip(), re.I)
+    city = re.search(r"\bin (.+)$", MODE.sub("", query).strip(), re.IGNORECASE)
     if city:
 
         def normalized(value):
@@ -319,13 +321,13 @@ def rank(items, profile=None, query="", *, recommendations=False):
         if location is None:
             continue
         seen.add(url)
-        title = re.split(r"\s+at\s+", item["title"], maxsplit=1, flags=re.I)[0]
+        title = re.split(r"\s+at\s+", item["title"], maxsplit=1, flags=re.IGNORECASE)[0]
         desc = item["detail"].replace(url, "")
         jobskills = set(extract(desc))
         has = set((profile or {}).get("skills", []))
         overlap = sorted(jobskills & has)
         tokens = role_words(title)
-        query_role = re.split(r"\bin\s+", MODE.sub("", query), maxsplit=1, flags=re.I)[
+        query_role = re.split(r"\bin\s+", MODE.sub("", query), maxsplit=1, flags=re.IGNORECASE)[
             0
         ]
         targets = (
@@ -388,7 +390,7 @@ def rank(items, profile=None, query="", *, recommendations=False):
                     if desired and not re.search(
                         r"\b(?:developer|software|engineer|engineering|sde|intern|analyst|programmer|technical)\b",
                         title,
-                        re.I,
+                        re.IGNORECASE,
                     ):
                         continue
                 if not overlap and jobskills and has:
@@ -419,56 +421,54 @@ async def search(query, profile):
     try:
         async with asyncio.timeout(25), httpx.AsyncClient(
             timeout=20, follow_redirects=False
-        ) as http:
-            async with streamable_http_client(url, http_client=http) as (
-                reader,
-                writer,
-                _,
-            ):
-                async with ClientSession(reader, writer) as session:
-                    await session.initialize()
-                    tools = {
-                        t.name: t.inputSchema
-                        for t in (await session.list_tools()).tools
-                    }
+        ) as http, streamable_http_client(url, http_client=http) as (
+            reader,
+            writer,
+            _,
+        ), ClientSession(reader, writer) as session:
+            await session.initialize()
+            tools = {
+                t.name: t.inputSchema
+                for t in (await session.list_tools()).tools
+            }
 
-                    async def fetch(method, value):
-                        args = arguments(tools[method], method, value)
-                        reply = await session.call_tool(method, args)
-                        if reply.isError:
-                            raise ValueError
-                        content = reply.structuredContent or [
-                            part.text for part in reply.content if part.type == "text"
-                        ]
-                        return list(rows(content))
+            async def fetch(method, value):
+                args = arguments(tools[method], method, value)
+                reply = await session.call_tool(method, args)
+                if reply.isError:
+                    raise ValueError
+                content = reply.structuredContent or [
+                    part.text for part in reply.content if part.type == "text"
+                ]
+                return list(rows(content))
 
-                    pool = await fetch(
-                        KEYWORD if query else RESUME, query or profile_text(profile)
-                    )
-                    jobs = rank(pool, profile, query, recommendations=bool(profile))
-                    roles = (profile or {}).get("roles", [])
-                    # Only one extra read, on the same MCP session. Never use
-                    # contact information or fabricated links to fill the list.
-                    if not query and roles and KEYWORD in tools:
-                        target = roles[0]
-                        direct = any(
-                            families(target) & families(j["title"].split(" at ")[0])
-                            for j in jobs[:1]
+            pool = await fetch(
+                KEYWORD if query else RESUME, query or profile_text(profile)
+            )
+            jobs = rank(pool, profile, query, recommendations=bool(profile))
+            roles = (profile or {}).get("roles", [])
+            # Only one extra read, on the same MCP session. Never use
+            # contact information or fabricated links to fill the list.
+            if not query and roles and KEYWORD in tools:
+                target = roles[0]
+                direct = any(
+                    families(target) & families(j["title"].split(" at ")[0])
+                    for j in jobs[:1]
+                )
+                if not direct or len(jobs) < 2:
+                    try:
+                        extra = await asyncio.wait_for(
+                            fetch(KEYWORD, target), timeout=7
                         )
-                        if not direct or len(jobs) < 2:
-                            try:
-                                extra = await asyncio.wait_for(
-                                    fetch(KEYWORD, target), timeout=7
-                                )
-                            except (TimeoutError, ValueError, httpx.HTTPError):
-                                extra = []
-                            jobs = rank(pool + extra, profile, recommendations=True)
+                    except (TimeoutError, ValueError, httpx.HTTPError):
+                        extra = []
+                    jobs = rank(pool + extra, profile, recommendations=True)
         return jobs, (
             "Here are the strongest matches from Alumnx Jobs."
             if jobs
             else "No openings matched the requested filters with a usable link. Try a broader role or location."
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 - redact provider exception groups and private URLs
         if jobs:
             return jobs, "Here are the available matches from Alumnx Jobs."
         # MCP exception groups can contain the private URL. Never log or return them.

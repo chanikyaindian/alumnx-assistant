@@ -232,25 +232,79 @@ def test_shared_workers(model, monkeypatch, overview):
         assert b.delete(path).status_code == 200
 
 
-def test_comparison_and_deadline_rows(overview):
-    from types import SimpleNamespace
+def test_comparison_and_deadline_rows(overview, model):
+    from app.pdf_rag import PDFRag
 
-    from app.pdf_rag import PDFRag, normalize, terms
+    with closing(vector.QdrantClient(":memory:")) as db:
+        index = pdf_index(db)
+        index.build()
+        rag = PDFRag(index)
+        for question, expected in [
+            (
+                "Which plans include personal referrals and mock interviews?",
+                ["Personal referral", "mock interviews"],
+            ),
+            (
+                "Talent Hunt deadlines, 2 January and 3 January?",
+                ["23:59:59", "Submit your Agent Architecture", "Submit deliverables"],
+            ),
+        ]:
+            keys, _, _ = rag.rank(question)
+            text = " ".join(rag.pack(keys).values())
+            assert all(item in text for item in expected)
 
-    rag = PDFRag(SimpleNamespace(docs=overview))
-    for question, expected in [
-        (
-            "Which plans include personal referrals and mock interviews?",
-            ["Personal referral", "mock interviews"],
-        ),
-        (
-            "Talent Hunt deadlines, 2 January and 3 January?",
-            ["23:59:59", "Submit your Agent Architecture", "Submit deliverables"],
-        ),
-    ]:
-        q = normalize(question)
-        keys = rag.related_rows(
-            q, set(terms(q)), next(k for k, d in overview.items() if d["page"] == 16)
-        )
-        text = " ".join(overview[k]["answer"] for k in keys)
-        assert all(item in text for item in expected)
+
+def test_source_grounded_outage(overview, model):
+    from app.pdf_rag import PDFRag
+
+    with closing(vector.QdrantClient(":memory:")) as db:
+        index = pdf_index(db)
+        index.build()
+        rag = PDFRag(index)
+        for question in (
+            "Is a job guaranteed after finishing the course?",
+            "Is placement guaranteed?",
+            "Do you guarantee a job?",
+        ):
+            turn = asyncio.run(main.respond(question, [], evidence=rag))
+            assert "do not guarantee a job" in turn["answer"]
+            assert "p. 7" in turn["sources"][0]
+            assert turn["usage"]["input"] == 0
+        turn = asyncio.run(main.respond("Is a refund guaranteed?", [], evidence=rag))
+        assert turn["answer"] == brain.MISSING
+        for q in ("What is alumnx", "What is alumnx AI labs", "wht is alumxn"):
+            turn = asyncio.run(main.respond(q, [], evidence=rag))
+            assert "Hyderabad-based" in turn["answer"]
+            assert "p. 2" in turn["sources"][0]
+
+
+def test_shared_rate_limit():
+    import psycopg
+    from psycopg.conninfo import make_conninfo
+
+    from app.postgres import reserve_gemini
+
+    dsn = os.getenv("TEST_POSTGRES_DSN")
+    if not dsn:
+        pytest.skip("Needs isolated PostgreSQL")
+    schema = "rate_" + secrets.token_hex(8)
+    with psycopg.connect(dsn, autocommit=True) as con:
+        con.execute(f"CREATE SCHEMA {schema}")
+        try:
+            con.execute(f"SET search_path TO {schema}")
+            con.execute(Path("app/schema.sql").read_text())
+            target = make_conninfo(dsn, options="-csearch_path=" + schema)
+            with ThreadPoolExecutor(max_workers=5) as workers:
+                assert sum(workers.map(reserve_gemini, [target] * 20)) == 15
+            con.execute(
+                "UPDATE alumnx_gemini_calls SET sent = now() - interval '61 seconds'"
+            )
+            assert reserve_gemini(target)
+            reserve_gemini(target, pause_seconds=60)
+            assert not reserve_gemini(target)
+            con.execute(
+                "UPDATE alumnx_gemini_pause SET until_at = now() - interval '1 second'"
+            )
+            assert reserve_gemini(target)
+        finally:
+            con.execute(f"DROP SCHEMA {schema} CASCADE")

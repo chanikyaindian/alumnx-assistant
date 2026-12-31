@@ -2,10 +2,12 @@
 
 import asyncio
 import os
+
 import pytest
+
 from app import brain, jobs, main
-from app.semantic import FILES, model_path, SemanticIndex
 from app.routing import intent
+from app.semantic import FILES, SemanticIndex, model_path
 
 
 @pytest.fixture(autouse=True)

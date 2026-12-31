@@ -5,11 +5,41 @@ import secrets
 from pathlib import Path
 
 import anyio
+import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from .storage import add_turn, increment, new_summary, present
+
+
+def reserve_gemini(dsn, *, pause_seconds=0):
+    """Commit the shared quota before sending, even if the chat rolls back."""
+    # Chat workers hold a transaction while answering. Borrowing from that
+    # same pool here could deadlock when every worker holds a connection.
+    with psycopg.connect(dsn, connect_timeout=3) as con:
+        con.execute("SET LOCAL lock_timeout = '2s'")
+        con.execute("SELECT pg_advisory_xact_lock(713502, 2)")
+        if pause_seconds:
+            con.execute(
+                """INSERT INTO alumnx_gemini_pause (id, until_at)
+                   VALUES (1, clock_timestamp() + %s * interval '1 second')
+                   ON CONFLICT (id) DO UPDATE SET until_at =
+                       greatest(alumnx_gemini_pause.until_at, EXCLUDED.until_at)""",
+                (pause_seconds,),
+            )
+            return False
+        if con.execute(
+            "SELECT 1 FROM alumnx_gemini_pause WHERE until_at > clock_timestamp()"
+        ).fetchone():
+            return False
+        con.execute(
+            "DELETE FROM alumnx_gemini_calls WHERE sent <= clock_timestamp() - interval '60 seconds'"
+        )
+        if con.execute("SELECT count(*) FROM alumnx_gemini_calls").fetchone()[0] >= 15:
+            return False
+        con.execute("INSERT INTO alumnx_gemini_calls DEFAULT VALUES")
+        return True
 
 
 def initialize(pool):

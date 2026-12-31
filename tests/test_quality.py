@@ -48,7 +48,7 @@ def transport(monkeypatch, codes, retry_after=None):
 
 @pytest.mark.parametrize("code", [429, 500, 502, 503, 504])
 def test_retry_and_zero_charge_cache(monkeypatch, code):
-    calls = transport(monkeypatch, [code, 200])
+    calls = transport(monkeypatch, [code, 200], "1" if code == 429 else None)
 
     async def ask():
         return await brain.generate("Who founded Alumnx?", [], ["founder"], usage)
@@ -124,7 +124,7 @@ def test_analyst_profile_and_title_fit():
         ("Junior Data Analyst", "SQL Excel Power BI"),
     ]
     items = [
-        dict(title=t, detail=d, url=f"https://example.org/{i}")
+        {"title": t, "detail": d, "url": f"https://example.org/{i}"}
         for i, (t, d) in enumerate(data)
     ]
     assert [r["title"] for r in jobs.rank(items, p, recommendations=True)] == [
@@ -218,16 +218,16 @@ def test_subject_and_attribute(monkeypatch, question, expected):
 
 def test_no_early_career_only_titles_for_experienced_profile():
     items = [
-        dict(
-            title="AI Trainee",
-            detail="NLP RAG Python",
-            url="https://example.org/trainee",
-        ),
-        dict(title="AI Engineer", detail="Python", url="https://example.org/engineer"),
+        {
+            "title": "AI Trainee",
+            "detail": "NLP RAG Python",
+            "url": "https://example.org/trainee",
+        },
+        {"title": "AI Engineer", "detail": "Python", "url": "https://example.org/engineer"},
     ]
-    profile = dict(
-        roles=["AI Engineer"], skills=["NLP", "Python", "RAG"], experience="3 years"
-    )
+    profile = {
+        "roles": ["AI Engineer"], "skills": ["NLP", "Python", "RAG"], "experience": "3 years"
+    }
     assert [r["title"] for r in jobs.rank(items, profile, recommendations=True)] == [
         "AI Engineer"
     ]
@@ -333,3 +333,13 @@ def test_sentence_selection_preserves_requirements_and_tool_lists(key, required)
     answer = brain.render_answer([brain.DOCS[key]], [key], [1])
     assert required in answer
     assert answer == brain.DOCS[key]["answer"]
+
+
+def test_unscheduled_quota_error_pauses_all_operations(monkeypatch):
+    calls = transport(monkeypatch, [429])
+    usage = []
+    asyncio.run(brain.generate("Founder?", [], ["founder"], usage))
+    assert usage[-1]["name"] == "Gemini HTTP 429"
+    asyncio.run(brain.review_skills({"roles": [], "skills": ["SQL"]}, usage))
+    assert usage[-1]["name"] == "Gemini temporarily unavailable"
+    assert len(calls) == 1

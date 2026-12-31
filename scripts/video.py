@@ -3,15 +3,15 @@
 import asyncio
 import json
 import os
-import wave
 import subprocess
+import wave
 from pathlib import Path
 
 import fitz
 from reportlab.lib.colors import HexColor
-from reportlab.pdfgen.canvas import Canvas
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen.canvas import Canvas
 
 os.environ.update(GEMINI_API_KEY="", ALUMNX_MCP_URL="", DATABASE_PATH="tmp/video.db")
 from app import jobs, main

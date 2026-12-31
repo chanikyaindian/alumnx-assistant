@@ -2,12 +2,11 @@
 
 import asyncio
 import os
-from pathlib import Path
 import shutil
 import sqlite3
+from pathlib import Path
 
 import modal
-
 
 ROOT = Path(__file__).resolve().parent
 app = modal.App("alumnx-assistant")
@@ -19,11 +18,33 @@ credentials = modal.Secret.from_name(
 # Only package runtime files. The development database and .env stay local.
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install_from_requirements(str(ROOT / "requirements.txt"))
-    .add_local_dir(ROOT / "app", "/root/app", copy=True, ignore=["**/__pycache__/**", "*.pyc"])
-    .add_local_file(ROOT / "scripts" / "setup_semantic.py", "/root/scripts/setup_semantic.py", copy=True)
-    .add_local_file(ROOT / "scripts" / "__init__.py", "/root/scripts/__init__.py", copy=True)
-    .run_commands("cd /root && python -m scripts.setup_semantic")
+    .add_local_file(ROOT / "requirements.txt", "/root/requirements.txt", copy=True)
+    .add_local_file(
+        ROOT / "requirements-scale.txt", "/root/requirements-scale.txt", copy=True
+    )
+    .run_commands("cd /root && python -m pip install -r requirements-scale.txt")
+    .add_local_dir(
+        ROOT / "app", "/root/app", copy=True, ignore=["**/__pycache__/**", "*.pyc"]
+    )
+    .add_local_file(
+        ROOT / "scripts" / "setup_semantic.py",
+        "/root/scripts/setup_semantic.py",
+        copy=True,
+    )
+    .add_local_file(
+        ROOT / "scripts" / "__init__.py", "/root/scripts/__init__.py", copy=True
+    )
+    .add_local_file(
+        ROOT / "scripts" / "index_knowledge.py",
+        "/root/scripts/index_knowledge.py",
+        copy=True,
+    )
+    .add_local_file(
+        ROOT / "data" / "overview.pdf", "/root/data/overview.pdf", copy=True
+    )
+    .run_commands(
+        "cd /root && python -m scripts.setup_semantic && python -m scripts.index_knowledge"
+    )
     .add_local_dir(ROOT / "web", "/root/web")
 )
 
@@ -40,10 +61,14 @@ def snapshot(source, target):
 @app.function(
     image=image,
     secrets=[credentials],
-    env={"DATABASE_PATH": "/tmp/alumnx.db", "SECURE_COOKIE": "1"},
+    env={
+        "ALUMNX_ENV": "production",
+        "SCALE_SQLITE_PATH": "/tmp/alumnx.db",
+        "SECURE_COOKIE": "1",
+    },
     volumes={"/history": history},
     cpu=1.0,
-    memory=1024,
+    memory=2048,
     max_containers=1,
     min_containers=0,
     scaledown_window=120,
@@ -52,14 +77,17 @@ def snapshot(source, target):
 @modal.concurrent(max_inputs=8)
 @modal.asgi_app()
 def web():
+    from app.scale import app as assistant
+
+    if os.environ.get("ALUMNX_POSTGRES_DSN"):
+        return assistant
+
     # SQLite's active files and locks stay on local disk. Only one container
     # writes the durable snapshot. Use recreate on subsequent deployments.
-    local = Path(os.environ["DATABASE_PATH"])
+    local = Path(os.environ["SCALE_SQLITE_PATH"])
     saved = Path("/history/alumnx.db")
     if saved.exists():
         shutil.copyfile(saved, local)
-
-    from app.main import app as assistant
 
     lock = asyncio.Lock()
 

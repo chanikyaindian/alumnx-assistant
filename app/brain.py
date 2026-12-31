@@ -1,5 +1,6 @@
 """Retrieval, evidence selection and contextual sentiment. Never render generated facts."""
 
+import itertools
 import json
 import math
 import os
@@ -10,22 +11,89 @@ from pathlib import Path
 import httpx
 
 from . import prompts, provider
-from .retrieval import ACC, EvidenceIndex, GROUP_FOR
+from .retrieval import ACC, GROUP_FOR, EvidenceIndex
 
 DOCS = {}
 for row in (
     Path(__file__).with_name("knowledge.tsv").read_text(encoding="utf8").splitlines()
 ):
     key, category, section, cues, answer = row.split("\t")
-    DOCS[key] = dict(
-        category=category, source=section, cues=cues, answer=answer.replace("\\n", "\n")
-    )
+    DOCS[key] = {
+        "category": category,
+        "source": section,
+        "cues": cues,
+        "answer": answer.replace("\\n", "\n"),
+    }
 
 MISSING = "I couldn’t find that in the Alumnx knowledge base. You can check with the team at support@alumnx.com."
 LABELS = ("Happy", "Neutral", "Not happy")
-STOP = set(
-    "a the in on for at of to by is an are how why when can will do does you i we me my our it this that they and or from with which who what about there your tell give please more any have provide as if would like know their all also these them want its explain some be need get show details".split()
-)
+STOP = {
+    "a",
+    "the",
+    "in",
+    "on",
+    "for",
+    "at",
+    "of",
+    "to",
+    "by",
+    "is",
+    "an",
+    "are",
+    "how",
+    "why",
+    "when",
+    "can",
+    "will",
+    "do",
+    "does",
+    "you",
+    "i",
+    "we",
+    "me",
+    "my",
+    "our",
+    "it",
+    "this",
+    "that",
+    "they",
+    "and",
+    "or",
+    "from",
+    "with",
+    "which",
+    "who",
+    "what",
+    "about",
+    "there",
+    "your",
+    "tell",
+    "give",
+    "please",
+    "more",
+    "any",
+    "have",
+    "provide",
+    "as",
+    "if",
+    "would",
+    "like",
+    "know",
+    "their",
+    "all",
+    "also",
+    "these",
+    "them",
+    "want",
+    "its",
+    "explain",
+    "some",
+    "be",
+    "need",
+    "get",
+    "show",
+    "details",
+}
 
 
 def words(text):
@@ -39,7 +107,7 @@ def features(text):
         if word not in STOP
         and word not in {"job", "jobs", "answer", "question", "issue", "work", "very"}
     ]
-    return set(w) | {a + "_" + b for a, b in zip(w, w[1:])}
+    return set(w) | {a + "_" + b for a, b in itertools.pairwise(w)}
 
 
 # Small Bernoulli-style presence model. Treat an unrated question as neutral by default.
@@ -153,7 +221,7 @@ def topic_hint(question, history):
         top = "week" + (
             n
             if n.isdigit()
-            else str("zero one two three four five six".split().index(n))
+            else str(["zero", "one", "two", "three", "four", "five", "six"].index(n))
         )
     elif has("success|alumni|stories|testimonials|outcomes") or terms & NAMES:
         top = "stories"
@@ -228,12 +296,12 @@ def topic_hint(question, history):
         top = "support"
     elif has("capstone|orchard"):
         top = "capstone"
-    elif has("start|begin|finish|end|last") and (
-        prior in ACC or has("accelerator|course|program")
-    ):
-        top = "schedule"
-    elif has(
-        "schedule|timings?|dates?|batch|cohorts?|saturday|demo day|duration|how long|classes|hours|when does|when is the next"
+    elif (
+        has("start|begin|finish|end|last")
+        and (prior in ACC or has("accelerator|course|program"))
+        or has(
+            "schedule|timings?|dates?|batch|cohorts?|saturday|demo day|duration|how long|classes|hours|when does|when is the next"
+        )
     ):
         top = "schedule"
     elif has("curriculum|syllabus|topics|modules|frameworks|learn in|cover|taught"):
@@ -367,7 +435,9 @@ def render_answer(docs, keys, positions):
 
 def model_text(value):
     """Omit obvious contact details and credential-bearing links from model context."""
-    value = re.sub(r"(?i)https?://\S+|\S+@\S+|AIza[\w-]{20,}", "[redacted]", value)
+    value = re.sub(
+        r"(?i)https?://\S+|\S+@\S+|AIza[\w-]{20,}|sk-[\w-]{16,}", "[redacted]", value
+    )
     return re.sub(r"(?<!\w)\+?\d(?:[\s().-]?\d){9,14}(?!\w)", "[redacted]", value)
 
 
@@ -469,6 +539,7 @@ async def structured(payload, instruction, properties, name, usage):
     config = {
         "responseMimeType": "application/json",
         "temperature": 0,
+        "maxOutputTokens": 512,
         "responseSchema": {
             "type": "OBJECT",
             "properties": properties,
@@ -480,7 +551,13 @@ async def structured(payload, instruction, properties, name, usage):
         "contents": [
             {
                 "role": "user",
-                "parts": [{"text": json.dumps(payload, ensure_ascii=False)}],
+                "parts": [
+                    {
+                        "text": json.dumps(
+                            payload, ensure_ascii=False, separators=(",", ":")
+                        )
+                    }
+                ],
             }
         ],
         "generationConfig": config,
@@ -501,7 +578,7 @@ async def structured(payload, instruction, properties, name, usage):
         usage.append(stage(name, model, i, o, cost))
         result = json.loads(data["candidates"][0]["content"]["parts"][0]["text"])
         if not isinstance(result, dict):
-            raise ValueError
+            raise TypeError
         return result
     except (TimeoutError, httpx.TimeoutException):
         usage.append(stage("Gemini timeout", "Local fallback"))

@@ -1,17 +1,15 @@
 """Read resumes in memory and retain a bounded set of matched labels."""
 
+import io
 import re
 import struct
-import io
 import zipfile
 
 import olefile
 from defusedxml import ElementTree
 from pypdf import PdfReader
 
-SKILLS = "Python|SQL|Java|JavaScript|TypeScript|Go|Rust|C|C++|C#|PHP|Ruby|Kotlin|Swift|Scala|HTML|CSS|React|Next.js|Vue|Angular|Node.js|Express|Spring Boot|Django|FastAPI|Flask|REST|GraphQL|PostgreSQL|MySQL|MongoDB|Redis|Supabase|AWS|Azure|GCP|Docker|Kubernetes|Linux|Terraform|Git|CI/CD|Pandas|NumPy|Spark|Hadoop|Hive|Airflow|Kafka|ETL|dbt|Snowflake|Databricks|BigQuery|Power BI|Tableau|Excel|Machine Learning|Deep Learning|TensorFlow|PyTorch|scikit-learn|NLP|LLM|RAG|LangChain|LangGraph|MCP|OpenAI|Generative AI|Computer Vision|MLOps|Figma|UI/UX|Flutter|Selenium|Salesforce|SAP|Jira|Agile|Marketing|SEO|Sales|Accounting|Finance|Product Management|Business Analysis|Data Analysis|Communication|Cassandra|DynamoDB|Redshift|DAX|Looker|Power Query|Jenkins|GitHub Actions|Ansible|Apache Flink|Delta Lake|Elasticsearch|RabbitMQ|MQTT|HDFS|HBase|Keras|OpenCV|Hugging Face|FAISS|Pinecone|ChromaDB|Qdrant|Streamlit|CrewAI|Gemini|LangSmith|Ragas|Tailwind CSS|Spring|Redux|NestJS|.NET|ASP.NET|Blazor|Oracle|Snowpark|Matplotlib|Seaborn|Jupyter|Bash".split(
-    "|"
-)
+SKILLS = ["Python", "SQL", "Java", "JavaScript", "TypeScript", "Go", "Rust", "C", "C++", "C#", "PHP", "Ruby", "Kotlin", "Swift", "Scala", "HTML", "CSS", "React", "Next.js", "Vue", "Angular", "Node.js", "Express", "Spring Boot", "Django", "FastAPI", "Flask", "REST", "GraphQL", "PostgreSQL", "MySQL", "MongoDB", "Redis", "Supabase", "AWS", "Azure", "GCP", "Docker", "Kubernetes", "Linux", "Terraform", "Git", "CI/CD", "Pandas", "NumPy", "Spark", "Hadoop", "Hive", "Airflow", "Kafka", "ETL", "dbt", "Snowflake", "Databricks", "BigQuery", "Power BI", "Tableau", "Excel", "Machine Learning", "Deep Learning", "TensorFlow", "PyTorch", "scikit-learn", "NLP", "LLM", "RAG", "LangChain", "LangGraph", "MCP", "OpenAI", "Generative AI", "Computer Vision", "MLOps", "Figma", "UI/UX", "Flutter", "Selenium", "Salesforce", "SAP", "Jira", "Agile", "Marketing", "SEO", "Sales", "Accounting", "Finance", "Product Management", "Business Analysis", "Data Analysis", "Communication", "Cassandra", "DynamoDB", "Redshift", "DAX", "Looker", "Power Query", "Jenkins", "GitHub Actions", "Ansible", "Apache Flink", "Delta Lake", "Elasticsearch", "RabbitMQ", "MQTT", "HDFS", "HBase", "Keras", "OpenCV", "Hugging Face", "FAISS", "Pinecone", "ChromaDB", "Qdrant", "Streamlit", "CrewAI", "Gemini", "LangSmith", "Ragas", "Tailwind CSS", "Spring", "Redux", "NestJS", ".NET", "ASP.NET", "Blazor", "Oracle", "Snowpark", "Matplotlib", "Seaborn", "Jupyter", "Bash"]
 ALIASES = {
     "Go": r"golang|(?-i:Go)(?!\s+(?:to|through|live|ahead))",
     "Spark": r"(?:py)?spark|spark sql",
@@ -44,7 +42,7 @@ ALIASES = {
 }
 PATTERNS = {
     s: re.compile(
-        r"(?<![\w+#])(?:" + ALIASES.get(s, re.escape(s)) + r")(?![\w+#])", re.I
+        r"(?<![\w+#])(?:" + ALIASES.get(s, re.escape(s)) + r")(?![\w+#])", re.IGNORECASE
     )
     for s in SKILLS
 }
@@ -116,7 +114,7 @@ def degrees(text):
     return re.findall(
         r"\b(?:[BM]\.?\s?(?:Tech|Sc|CA|BA|Com)|(?-i:[BM]\.?\s?[ESA])|Ph\.?D|Bachelor(?:'s)?(?: of (?:Arts|Science|Technology|Engineering|Business|Commerce))?|Master(?:'s)?(?: of (?:Arts|Science|Technology|Engineering|Business|Commerce))?|Diploma|MBA)\b",
         text,
-        re.I,
+        re.IGNORECASE,
     )
 
 
@@ -134,39 +132,39 @@ def parse_profile(text):
         r"\b(?:sales|marketing|finance|accounting)\s+(?=data\b|reports?\b|figures?\b|dashboard\w*\b|records?\b|dataset\w*\b|transactions?\b|metrics\b|pipeline\w*\b|analytics\b|teams?\b)",
         "",
         text,
-        flags=re.I,
+        flags=re.IGNORECASE,
     )
     skill_text = re.sub(
         r"\b(?:no experience (?:in|with)|unfamiliar with|never used|no knowledge of)\s+[\w+#.]+",
         "",
         skill_text,
-        flags=re.I,
+        flags=re.IGNORECASE,
     )
     skills = extract(skill_text)
     degree = degrees(text)
     amount = r"\d{1,2}(?:\.\d)?\+?\s*(?:years?|yrs?|months?|mos?)"
     duration = rf"({amount}(?:\s+(?:and\s+)?\d{{1,2}}\s+months?)?)"
     years = re.search(
-        rf"\b{duration}\b(?:\s+of)?(?:\s+[\w-]+){{0,3}}\s+experience\b", text, re.I
+        rf"\b{duration}\b(?:\s+of)?(?:\s+[\w-]+){{0,3}}\s+experience\b", text, re.IGNORECASE
     )
     if not years:
         years = re.search(
             rf"\b(?:total |professional |work )?experience\s*[:=-]\s*{duration}\b",
             text,
-            re.I,
+            re.IGNORECASE,
         )
     if years:
         experience = re.sub(r"\bmos?\b", "months", years[1].lower()).replace("+", "")
-    elif re.search(r"\bintern(?:ship)?\b", text, re.I):
+    elif re.search(r"\bintern(?:ship)?\b", text, re.IGNORECASE):
         experience = "Internship"
-    elif re.search(r"\b(fresher|student|entry.level)\b", text, re.I):
+    elif re.search(r"\b(fresher|student|entry.level)\b", text, re.IGNORECASE):
         experience = "Entry level"
     else:
         experience = ""
     roles = re.findall(
         r"\b(?:Forward Deployed (?:Software )?Engineer|FDE|SDE|SDET|DevOps Engineer|(?:AI|ML|NLP|GenAI|Generative AI|Data|Software|Web|Platform|Analytics|Database|Security|Site Reliability|Computer Vision|Full[ -]?Stack|Front[ -]?End|Back[ -]?End|Cloud|Machine Learning|DevOps|Product|Business|UX|UI|QA|Marketing|Sales) (?:Engineering Intern|Engineer|Scientist|Developer|Analyst|Manager|Designer|Intern|Specialist))\b",
         text,
-        re.I,
+        re.IGNORECASE,
     )
     if not skills and not roles and not degree:
         raise ValueError

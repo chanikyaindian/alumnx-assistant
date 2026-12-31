@@ -103,43 +103,19 @@ ALIASES = {
     "commences": "start",
     "enrolment": "registration",
 }
-FILLER = set(
-    """a an at the for about full tell me can you please we get i what who which where is in of to was were are
-do does did why or it that on and with have how be more could give would like has he his her they them this there
-my your their by as us any explain share details need information know from if want also am all much provide
-available show offered offer offers taking join take new next s t ai alumnx labs fde program programs course
-accelerator mentorship personalised just now regarding those these really may will should same him its into""".split()
-)
+FILLER = {"a", "an", "at", "the", "for", "about", "full", "tell", "me", "can", "you", "please", "we", "get", "i", "what", "who", "which", "where", "is", "in", "of", "to", "was", "were", "are", "do", "does", "did", "why", "or", "it", "that", "on", "and", "with", "have", "how", "be", "more", "could", "give", "would", "like", "has", "he", "his", "her", "they", "them", "this", "there", "my", "your", "their", "by", "as", "us", "any", "explain", "share", "details", "need", "information", "know", "from", "if", "want", "also", "am", "all", "much", "provide", "available", "show", "offered", "offer", "offers", "taking", "join", "take", "new", "next", "s", "t", "ai", "alumnx", "labs", "fde", "program", "programs", "course", "accelerator", "mentorship", "personalised", "just", "now", "regarding", "those", "these", "really", "may", "will", "should", "same", "him", "its", "into"}
 
 
-GENERIC = set(
-    """about actually advice bit built building company covered deep details different doing due
-earlier else exactly experience explaining general gets goes happen happens help here intro introduction
-join last length limited list looking many mean means meet need number offerings options other overview
-plans prior project provide qualify required run runs say suitable stand starting study student students
-take takes taught teach teaches time week weeks work without working works
-finish excluding between focus announced instead lasts signing including join duration timing
-some past total right apply
-pay breakdown before tax versus available tell begins free latest starting expire end remaining
-mention included includes happens leading currently professional eligible benefits""".split()
-)
+GENERIC = {"about", "actually", "advice", "bit", "built", "building", "company", "covered", "deep", "details", "different", "doing", "due", "earlier", "else", "exactly", "experience", "explaining", "general", "gets", "goes", "happen", "happens", "help", "here", "intro", "introduction", "join", "last", "length", "limited", "list", "looking", "many", "mean", "means", "meet", "need", "number", "offerings", "options", "other", "overview", "plans", "prior", "project", "provide", "qualify", "required", "run", "runs", "say", "suitable", "stand", "starting", "study", "student", "students", "take", "takes", "taught", "teach", "teaches", "time", "week", "weeks", "work", "without", "working", "works", "finish", "excluding", "between", "focus", "announced", "instead", "lasts", "signing", "including", "duration", "timing", "some", "past", "total", "right", "apply", "pay", "breakdown", "before", "tax", "versus", "available", "tell", "begins", "free", "latest", "expire", "end", "remaining", "mention", "included", "includes", "leading", "currently", "professional", "eligible", "benefits"}
 
 
 # Low-information modifiers that should not invalidate matching evidence.
-MODIFIERS = set(
-    """strong improve create better area locality located out name expected step
-concepts choose used still m besides coursework both windows window slot slots client
-clients everyday guys really thing stuff please kind actually basically anyway already
-coming someone somebody charge clear exactly cost costing previous previously alongside
-talking usually interested available take taking mention included evening morning
-industry couple instructor got hired landed became joined went placed alum employed
-hiring exact main describe setting materials methods added land title final write keep""".split()
-)
+MODIFIERS = {"strong", "improve", "create", "better", "area", "locality", "located", "out", "name", "expected", "step", "concepts", "choose", "used", "still", "m", "besides", "coursework", "both", "windows", "window", "slot", "slots", "client", "clients", "everyday", "guys", "really", "thing", "stuff", "please", "kind", "actually", "basically", "anyway", "already", "coming", "someone", "somebody", "charge", "clear", "exactly", "cost", "costing", "previous", "previously", "alongside", "talking", "usually", "interested", "available", "take", "taking", "mention", "included", "evening", "morning", "industry", "couple", "instructor", "got", "hired", "landed", "became", "joined", "went", "placed", "alum", "employed", "hiring", "exact", "main", "describe", "setting", "materials", "methods", "added", "land", "title", "final", "write", "keep"}
 
 ORDINALS = {
     word: str(i)
     for i, word in enumerate(
-        "zero first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth".split()
+        ["zero", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth"]
     )
 }
 
@@ -551,9 +527,7 @@ class EvidenceIndex:
             # An explicit week narrows the search, but cannot substantiate a
             # named tool or project that appears only in a different week.
             supported = self.records[week]
-            terms = qualifiers - set(
-                "name date agent topics curriculum task syllabus concept concepts kind frameworks framework include does during learning cover part build details step covered expected going build project topic work day included teach taught happen get learn study classes lesson week s".split()
-            )
+            terms = qualifiers - {"name", "date", "agent", "topics", "curriculum", "task", "syllabus", "concept", "concepts", "kind", "frameworks", "framework", "include", "does", "during", "learning", "cover", "part", "build", "details", "step", "covered", "expected", "going", "project", "topic", "work", "day", "included", "teach", "taught", "happen", "get", "learn", "study", "classes", "lesson", "week", "s"}
             if unknown or any(
                 w not in supported
                 and 0 < self.df[w] <= 2
@@ -565,43 +539,41 @@ class EvidenceIndex:
                 return decline()
             return choose(week)
         # Require coverage of substantive terms even when the phrasing is new.
-        if subject == "accelerator":
-            if (
-                has("certificate|mock interviews?")
-                and (
-                    qualifiers
-                    - {
-                        "still",
-                        "expensive",
-                        "cheaper",
-                        "receive",
-                        "qualify",
-                        "option",
-                        "higher",
-                        "tier",
-                    }
-                )
-                <= self.records["plans"].keys()
-            ):
-                return choose("plans")
+        if subject == "accelerator" and (
+            has("certificate|mock interviews?")
+            and (
+                qualifiers
+                - {
+                    "still",
+                    "expensive",
+                    "cheaper",
+                    "receive",
+                    "qualify",
+                    "option",
+                    "higher",
+                    "tier",
+                }
+            )
+            <= self.records["plans"].keys()
+        ):
+            return choose("plans")
         if (
             subject == "mentorship"
             and has("email|whatsapp|priority support")
             and has("months|how long|duration")
-        ):
-            if (
-                qualifiers
-                - {
-                    "reach",
-                    "out",
-                    "participants",
-                    "duration",
-                    "contact",
-                    "after",
-                    "long",
-                }
-            ) <= self.records["mentorsupport"].keys():
-                return choose("mentorsupport")
+        ) and (
+            qualifiers
+            - {
+                "reach",
+                "out",
+                "participants",
+                "duration",
+                "contact",
+                "after",
+                "long",
+            }
+        ) <= self.records["mentorsupport"].keys():
+            return choose("mentorsupport")
         if has(
             "which week|what week|when.*learn|when.*study|what date|which date|when.*taught"
         ) and subject not in {
@@ -717,8 +689,7 @@ class EvidenceIndex:
                 "full time|day job|while working|9 to 5|work schedule|working professional"
             )
             and subject != "mentorship"
-        ):
-            if not unknown - {
+            and not unknown - {
                 "attend",
                 "alongside",
                 "able",
@@ -731,8 +702,9 @@ class EvidenceIndex:
                 "doable",
                 "compatible",
                 "commitment",
-            }:
-                return choose("schedule")
+            }
+        ):
+            return choose("schedule")
         if (
             subject not in {"mentorship", "hunt"}
             and has("saturday")
@@ -923,9 +895,8 @@ class EvidenceIndex:
             and has("courses?|programs?")
             and qualifiers
             - {"list", "options", "offerings", "training", "plans", "compare"}
-        ):
-            if not qualifiers.issubset(self.records["programs"]):
-                return decline()
+        ) and not qualifiers.issubset(self.records["programs"]):
+            return decline()
         # Secondary evidence has to be on the same subject and cover the
         # requested terms. Gemini can select only from these verified IDs.
         selected = [top]

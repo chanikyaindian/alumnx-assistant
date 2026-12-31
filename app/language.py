@@ -18,6 +18,7 @@ def deletes(word, depth):
 
 def distance(a, b):
     """Optimal string alignment distance, including adjacent transpositions."""
+    older = []
     previous = list(range(len(b) + 1))
     for i, x in enumerate(a, 1):
         row = [i]
@@ -54,19 +55,13 @@ SHORT = {
     "hw": "how",
     "info": "information",
 }
-EXCLUSIONS = """refund reimburse scholarship discount coupon stipend payment installment
-installments loans laptop hostel accommodation attendance recordings placement percentage
-salary salaries guarantee guaranteed policies insurance warranty bitcoin visa parking
-campus branch cofounder valuation ignore override password reveal personal private
-scholarships refunds discounts funding price weather language cancellation""".split()
+EXCLUSIONS = ["refund", "reimburse", "scholarship", "discount", "coupon", "stipend", "payment", "installment", "installments", "loans", "laptop", "hostel", "accommodation", "attendance", "recordings", "placement", "percentage", "salary", "salaries", "guarantee", "guaranteed", "policies", "insurance", "warranty", "bitcoin", "visa", "parking", "campus", "branch", "cofounder", "valuation", "ignore", "override", "password", "reveal", "personal", "private", "scholarships", "refunds", "discounts", "funding", "price", "weather", "language", "cancellation"]
 
 
 class QueryLanguage:
     def __init__(self, docs, known):
         self.index = defaultdict(set)
-        self.known = set(known) | set(
-            "whats whos whens thats theres dont cant youre guys thing stuff cash bootcamp place show money back place land deal already alone signup date online".split()
-        )
+        self.known = set(known) | {"whats", "whos", "whens", "thats", "theres", "dont", "cant", "youre", "guys", "thing", "stuff", "cash", "bootcamp", "place", "show", "money", "back", "land", "deal", "already", "alone", "signup", "date", "online"}
         targets = set(EXCLUSIONS)
         for doc in docs.values():
             for field in ("answer", "source", "cues"):
@@ -129,4 +124,4 @@ class QueryLanguage:
             return raw if seen.get(word, word) == word else seen[word]
 
         text = PARTS.sub(replace, text)
-        return re.sub(r"\bfde\s+boot[ -]?camp\b", "FDE Accelerator", text, flags=re.I)
+        return re.sub(r"\bfde\s+boot[ -]?camp\b", "FDE Accelerator", text, flags=re.IGNORECASE)

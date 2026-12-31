@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+
 import pytest
 
 from app import brain, main
@@ -20,9 +21,7 @@ def ask(question):
 
 @pytest.mark.parametrize(
     "word",
-    """courses founder accelerator placement mentorship workshops
-schedule classes certificate curriculum interview weekend eligibility projects deadline
-fees programming""".split(),
+    ["courses", "founder", "accelerator", "placement", "mentorship", "workshops", "schedule", "classes", "certificate", "curriculum", "interview", "weekend", "eligibility", "projects", "deadline", "fees", "programming"],
 )
 def test_adjacent_letter_swaps(word):
     for i in range(len(word) - 1):

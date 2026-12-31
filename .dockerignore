@@ -9,3 +9,10 @@
 !scripts/
 scripts/*
 !scripts/setup_semantic.py
+
+!requirements-scale.txt
+!scripts/index_knowledge.py
+!scripts/__init__.py
+!data/
+data/*
+!data/overview.pdf

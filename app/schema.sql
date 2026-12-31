@@ -24,3 +24,12 @@ CREATE TABLE IF NOT EXISTS alumnx_limits (
     requests integer NOT NULL,
     PRIMARY KEY (bucket, identity_hash)
 );
+
+CREATE TABLE IF NOT EXISTS alumnx_gemini_calls (
+    sent timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE TABLE IF NOT EXISTS alumnx_gemini_pause (
+    id integer PRIMARY KEY CHECK (id = 1),
+    until_at timestamptz NOT NULL
+);

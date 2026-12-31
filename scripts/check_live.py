@@ -5,7 +5,7 @@ import json
 import logging
 import os
 import socket
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -125,7 +125,7 @@ async def portal(resume=False):
 async def run():
     logging.disable(logging.CRITICAL)
     REPORT.parent.mkdir(exist_ok=True)
-    report = {"started_utc": datetime.now(timezone.utc).isoformat(), "checks": {}}
+    report = {"started_utc": datetime.now(UTC).isoformat(), "checks": {}}
 
     def save():
         pending = REPORT.with_suffix(".pending")
@@ -143,7 +143,7 @@ async def run():
         print("Checking", label, "...")
         try:
             result = await asyncio.wait_for(check(), timeout=40)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - isolate probes and report only exception types
             result = {"status": "Error", "error_type": type(exc).__name__}
         report["checks"][label] = result
         print(label, json.dumps(result))

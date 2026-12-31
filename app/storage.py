@@ -12,17 +12,17 @@ from pathlib import Path
 
 
 def new_summary(question):
-    return dict(
-        title=question[:68],
-        count=0,
-        human={},
-        ai={},
-        categories={},
-        input=0,
-        output=0,
-        cost=0,
-        models={},
-    )
+    return {
+        "title": question[:68],
+        "count": 0,
+        "human": {},
+        "ai": {},
+        "categories": {},
+        "input": 0,
+        "output": 0,
+        "cost": 0,
+        "models": {},
+    }
 
 
 def increment(counts, label, delta=1):

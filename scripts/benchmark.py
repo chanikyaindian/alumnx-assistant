@@ -2,13 +2,13 @@
 
 import argparse
 import asyncio
-from datetime import datetime, timezone
 import json
 import logging
 import os
-import time
-from pathlib import Path
 import re
+import time
+from datetime import UTC, datetime
+from pathlib import Path
 
 from app import brain, main
 from scripts.benchmark_cases import PROFILES, QUESTIONS, resume
@@ -116,7 +116,7 @@ async def run(live, fresh=False, replay=False):
     elif not all(os.getenv(k) for k in ["GEMINI_API_KEY", "ALUMNX_MCP_URL"]):
         raise SystemExit("Check provider configuration in .env")
     report = {
-        "started": datetime.now(timezone.utc).isoformat(),
+        "started": datetime.now(UTC).isoformat(),
         "live_requested": live,
         "fresh": fresh,
         "profiles": [],
@@ -141,7 +141,7 @@ async def run(live, fresh=False, replay=False):
     save()
     for row in PROFILES[len(report["profiles"]) :]:
         p = resume(row)
-        item = dict(target=row[0], parsed=p)
+        item = {"target": row[0], "parsed": p}
         if live:
             turn = await main.respond("Match this resume to jobs", [], p, review=True)
             matches = turn["jobs"]
@@ -165,21 +165,21 @@ async def run(live, fresh=False, replay=False):
         if i <= len(report["questions"]):
             continue
         turn = await main.respond(q, [])
-        result = dict(
-            number=i,
-            group=group,
-            expected=expected,
-            question=q,
-            passed=grade(turn, expected),
-            topic=turn["topic"],
-            category=turn["category"],
-            answer=turn["answer"],
-            sources=turn["sources"],
-            usage=turn["usage"],
-            gemini=turn["evaluator"] == "Gemini",
-            retries=[s["name"] for s in turn["stages"] if s["model"] == "Retry"],
-            fallback=failures(turn),
-        )
+        result = {
+            "number": i,
+            "group": group,
+            "expected": expected,
+            "question": q,
+            "passed": grade(turn, expected),
+            "topic": turn["topic"],
+            "category": turn["category"],
+            "answer": turn["answer"],
+            "sources": turn["sources"],
+            "usage": turn["usage"],
+            "gemini": turn["evaluator"] == "Gemini",
+            "retries": [s["name"] for s in turn["stages"] if s["model"] == "Retry"],
+            "fallback": failures(turn),
+        }
         report["questions"].append(result)
         save()
         print(

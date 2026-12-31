@@ -11,13 +11,13 @@ FILES = ("tokenizer.json", "onnx/model.onnx")
 log = logging.getLogger(__name__)
 
 
-def model_path():
-    custom = os.getenv("MINILM_PATH")
+def model_path(model=MODEL, revision=REVISION):
+    custom = os.getenv("MINILM_PATH") if model == MODEL else None
     if custom:
         return Path(custom)
     default = Path(os.getenv("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"
     cache = Path(os.getenv("HF_HUB_CACHE", default))
-    return cache / ("models--" + MODEL.replace("/", "--")) / "snapshots" / REVISION
+    return cache / ("models--" + model.replace("/", "--")) / "snapshots" / revision
 
 
 class Encoder:
@@ -63,10 +63,7 @@ class Encoder:
 def passages(docs):
     """Use identical search examples and source text for both vector backends."""
     phrases = (
-        Path(__file__)
-        .with_name("topics.tsv")
-        .read_text(encoding="utf8")
-        .splitlines()
+        Path(__file__).with_name("topics.tsv").read_text(encoding="utf8").splitlines()
     )
     examples = [row.split("\t", 1) for row in phrases if row]
     facts = [(k, d["source"] + " " + d["answer"]) for k, d in docs.items()]
@@ -112,7 +109,7 @@ class SemanticIndex:
                 for k, s in zip(self.keys, similarities):
                     result[k] = max(result.get(k, 0), float(s))
                 return result
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001 - optional native runtimes have backend-specific errors
                 log.warning(
                     "Local embeddings disabled (%s). Using keyword search.",
                     type(exc).__name__,

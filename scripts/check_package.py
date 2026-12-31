@@ -9,6 +9,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
 import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,14 +26,18 @@ def serve(folder):
         "GEMINI_API_KEY": "",
         "ADMIN_TOKEN": "",
         "SECURE_COOKIE": "0",
-        "DATABASE_PATH": str(folder / "volume" / "alumnx.db"),
+        "ALUMNX_POSTGRES_DSN": "",
+        "QDRANT_URL": "",
+        "QDRANT_PATH": "data/qdrant",
+        "ALUMNX_OVERVIEW_PDF": "data/overview.pdf",
+        "SCALE_SQLITE_PATH": str(folder / "volume" / "alumnx.db"),
     }
     proc = subprocess.Popen(
         [
             sys.executable,
             "-m",
             "uvicorn",
-            "app.main:app",
+            "app.scale:app",
             "--host",
             "127.0.0.1",
             "--port",
@@ -54,7 +59,7 @@ def serve(folder):
                 if proc.poll() is not None:
                     raise RuntimeError("App failed to start")
                 try:
-                    if client.get("/api/health", timeout=1).json()["ok"]:
+                    if client.get("/api/ready", timeout=1).json()["ok"]:
                         break
                 except httpx.HTTPError:
                     pass
@@ -77,40 +82,43 @@ def run():
                 folder / name,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
+        (folder / "data").mkdir()
+        (folder / "scripts").mkdir()
+        shutil.copyfile(ROOT / "data/overview.pdf", folder / "data/overview.pdf")
+        for script in ("__init__.py", "index_knowledge.py"):
+            shutil.copyfile(ROOT / "scripts" / script, folder / "scripts" / script)
+        subprocess.run(
+            [sys.executable, "-m", "scripts.index_knowledge"],
+            cwd=folder,
+            env={
+                **os.environ,
+                "QDRANT_URL": "",
+                "QDRANT_PATH": "data/qdrant",
+                "ALUMNX_OVERVIEW_PDF": "data/overview.pdf",
+            },
+            check=True,
+        )
         chat = "/api/chat/" + "1" * 32
         with serve(folder) as client:
             for uri in ("/", "/client.js", "/style.css", "/guide.svg", "/logo.svg"):
                 assert client.get(uri).status_code == 200
             assert client.get("/.env").status_code == 404
             assert client.get("/api/admin").status_code == 403
-            assert (
-                client.post(chat, content="Who founded Alumnx?").json()["topic"]
-                == "founder"
-            )
-            first = client.post(chat, content="Tell me about mentorship").json()
-            assert first["topic"] == "mentorship"
+            first = client.post(chat, content="Is a job guaranteed?").json()
+            assert "do not guarantee a job" in first["answer"]
+            assert "p. 7" in first["sources"][0]
             cookies = httpx.Cookies(client.cookies)
         print("PASS  Runtime package, assets, health, private routes and chat")
         with serve(folder) as client:
             assert client.get(chat).json() == []
             client.cookies.clear()
             client.cookies.update(cookies)
-            assert client.get(chat).json()[0]["topic"] == "founder"
+            assert client.get(chat).json() == [first]
             assert (
-                client.post(chat, content="When does it start?").json()["category"]
+                client.post(chat, content="Refund policy?").json()["category"]
                 == "Unanswered"
             )
-            assert (
-                client.post(chat, content="What is the price?").json()["topic"]
-                == "mentorship"
-            )
-            assert (
-                client.post(chat, content="Who founded Alumnx?").json()["topic"]
-                == "founder"
-            )
-        print(
-            "PASS  Browser isolation, conversation context and topic change after restart"
-        )
+        print("PASS  Session isolation and PDF history after restart")
 
 
 if __name__ == "__main__":

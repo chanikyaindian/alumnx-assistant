@@ -114,20 +114,20 @@ async def worker(version):
             case = json.loads(line)
             os.environ["GEMINI_API_KEY"] = api_key if case["mode"] == "live" else ""
             turn, ms = await request(case["question"], case["group"] == "follow-up")
-            result = dict(
-                version=version,
-                ms=ms,
-                passed=grade(turn, case["expected"]),
-                topic=turn["topic"],
-                answer=turn["answer"],
-                sources=turn["sources"],
-                usage=turn["usage"],
-                evaluator=turn["evaluator"],
-                stages=turn["stages"],
-                fallback=failures(turn),
-                refused=turn["answer"] == brain.MISSING,
-                retries=sum(s["model"] == "Retry" for s in turn["stages"]),
-            )
+            result = {
+                "version": version,
+                "ms": ms,
+                "passed": grade(turn, case["expected"]),
+                "topic": turn["topic"],
+                "answer": turn["answer"],
+                "sources": turn["sources"],
+                "usage": turn["usage"],
+                "evaluator": turn["evaluator"],
+                "stages": turn["stages"],
+                "fallback": failures(turn),
+                "refused": turn["answer"] == brain.MISSING,
+                "retries": sum(s["model"] == "Retry" for s in turn["stages"]),
+            }
             print(json.dumps(result), flush=True)
 
 
@@ -211,17 +211,17 @@ def compare(args):
             modes.append(("live", 1))
         for mode, repeat in modes:
             for n, (group, expected, q) in enumerate(cases, 1):
-                case = dict(
-                    mode=mode,
-                    repeat=repeat,
-                    number=n,
-                    group=group,
-                    question=q,
-                    expected=expected,
-                    model=env["GEMINI_MODEL"],
-                    bank_sha256=fingerprint,
-                    bank_size=len(cases),
-                )
+                case = {
+                    "mode": mode,
+                    "repeat": repeat,
+                    "number": n,
+                    "group": group,
+                    "question": q,
+                    "expected": expected,
+                    "model": env["GEMINI_MODEL"],
+                    "bank_sha256": fingerprint,
+                    "bank_size": len(cases),
+                }
                 for v in (
                     ("main", "scale") if (n + repeat) % 2 == 0 else ("scale", "main")
                 ):

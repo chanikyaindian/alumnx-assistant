@@ -8,20 +8,20 @@ from scripts.compare_backends import ROOT, load_cases, metrics, report
 
 
 def observation(n, version):
-    return dict(
-        number=n,
-        version=version,
-        model="fixture",
-        bank_sha256="sample",
-        question=f"Question {n}",
-        passed=n != 2,
-        repeat=1,
-        ms=n,
-        mode="live",
-        evaluator="Gemini",
-        fallback=[],
-        usage={"input": 3, "output": 2, "cost": 0.0001},
-    )
+    return {
+        "number": n,
+        "version": version,
+        "model": "fixture",
+        "bank_sha256": "sample",
+        "question": f"Question {n}",
+        "passed": n != 2,
+        "repeat": 1,
+        "ms": n,
+        "mode": "live",
+        "evaluator": "Gemini",
+        "fallback": [],
+        "usage": {"input": 3, "output": 2, "cost": 0.0001},
+    }
 
 
 def test_metrics_keep_slow_outliers_and_use_nearest_rank():

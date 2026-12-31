@@ -178,7 +178,8 @@ function listing(job,n,jobs=[]){
 function bubble(t,index){
   const pro=t.profile?profileCard(t.profile):'';
   const fallback=t.stages.some(stage=>stage.model==='Local fallback');
-  const status=fallback?'<span class="fallback">Local fallback</span>':'';
+  const origin=t.answer_mode||(fallback?'Local fallback':'');
+  const status=origin?'<span class="'+(origin==='Local fallback'?'fallback':'answer-mode')+'">'+h(origin)+'</span>':'';
   const jobs=t.jobs.length?'<div class="listings">'+t.jobs.map(listing).join('')+'</div>':'';
   let source=t.sources.map(s=>s.startsWith('Original')?link(kb,s):/^(Participant|Overview)/.test(s)?h(s):link(kb,'Knowledge base · '+s)).join(' ');
   if(t.portal||t.topic==='board')source+=link('https://alumnx.com/jobs','Alumnx Jobs');
@@ -245,7 +246,7 @@ async function openChat(id=''){
 }
 $('#new').onclick=async ()=>{await openChat();if(innerWidth>760)message.focus()};
 $('#analytics').onclick=()=>{if(!busy){pendingChat++;compact();section='analytics';render()}};
-$('#privacy').onclick=()=>modal('Guest workspace','<p>Chats are saved on the server and linked to this browser by a private cookie. Delete a chat in the sidebar to remove its messages, profile and ratings.</p><p>Only upload your own or a fictional résumé. The file is processed in memory. Alumnx Jobs receives a skills profile or the search terms. No file is kept.</p><p>With Gemini enabled, questions and recent context may be sent to Google for evidence selection and sentiment. Avoid private details.</p><b>Gemini · '+(state.gemini?'Configured':'Local mode')+'</b><br><b>Alumnx Jobs · '+(state.portal?'Configured':'Disconnected')+'</b>');
+$('#privacy').onclick=()=>modal('Guest workspace','<p>Chats are saved on the server and linked to this browser by a private cookie. Delete a chat in the sidebar to remove its messages, profile and ratings.</p><p>Only upload your own or a fictional résumé. The file is processed in memory. Alumnx Jobs receives a skills profile or the search terms. No file is kept.</p><p>For grounded answers and sentiment, questions, recent context and PDF excerpts may be sent to '+h(state.rag_provider||'Gemini')+'. Avoid private details.</p><b>Gemini · '+(state.gemini?'Configured':'Local mode')+'</b><br><b>Alumnx Jobs · '+(state.portal?'Configured':'Disconnected')+'</b>');
 function usage(items){
   const stages=items.flatMap(t=>t.stages);
   const totals={};

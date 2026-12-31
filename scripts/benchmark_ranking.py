@@ -7,6 +7,7 @@ second run to expose dependence on ties. Labels never enter the ranker.
 
 import json
 from pathlib import Path
+
 from app import jobs
 from scripts.benchmark_cases import PROFILES, resume
 
@@ -52,14 +53,14 @@ def evaluate():
         label, title, detail = row.split("|")
         url = f"https://fixture.invalid/opening/{i}"
         labels[url] = label
-        listings.append(dict(title=title, url=url, detail=detail))
+        listings.append({"title": title, "url": url, "detail": detail})
     report = []
     for index, spec in enumerate(PROFILES):
         profile = resume(spec)
         expected = set(EXPECTED_SKILLS[index].split("|"))
         found = set(profile["skills"])
 
-        def ranked(items):
+        def ranked(items, index=index, profile=profile):
             return [
                 {
                     "title": m["title"],
@@ -72,17 +73,17 @@ def evaluate():
 
         first = ranked(listings)
         second = ranked(listings[::-1])
-        record = dict(
-            role=spec[0],
-            parsed=profile,
-            missing=sorted(expected - found),
-            extra=sorted(found - expected),
-            role_degree_experience=profile["roles"] == [spec[0]]
+        record = {
+            "role": spec[0],
+            "parsed": profile,
+            "missing": sorted(expected - found),
+            "extra": sorted(found - expected),
+            "role_degree_experience": profile["roles"] == [spec[0]]
             and profile["education"] == [spec[1]]
             and profile["experience"] == spec[2],
-            ranked=first,
-            reversed=second,
-        )
+            "ranked": first,
+            "reversed": second,
+        }
         report.append(record)
         print(
             spec[0],

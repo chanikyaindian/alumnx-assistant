@@ -1,9 +1,9 @@
 """Generate the review flowchart and a fictitious PDF for upload testing."""
 
-from reportlab.pdfgen.canvas import Canvas
+from reportlab.lib.colors import HexColor
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.lib.colors import HexColor
+from reportlab.pdfgen.canvas import Canvas
 
 if __package__:
     from .architecture import draw

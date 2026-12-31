@@ -13,7 +13,7 @@ from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import brain, jobs
+from . import brain, jobs, provider
 from .routing import intent
 from .storage import SQLiteStore
 
@@ -42,7 +42,11 @@ async def security(req: Request, call_next):
         from fastapi.responses import JSONResponse
 
         return JSONResponse({"detail": "Use the chat interface."}, status_code=403)
-    res = await call_next(req)
+    token = provider.transport.set(getattr(req.app.state, "gemini", None))
+    try:
+        res = await call_next(req)
+    finally:
+        provider.transport.reset(token)
     if fresh:
         res.set_cookie(
             "alumnx",
@@ -87,11 +91,14 @@ def ready(req: Request):
 
 @routes.get("/api/state")
 def state(req: Request):
-    return dict(
-        chats=req.app.state.store.summary(req.state.owner),
-        gemini=bool(os.getenv("GEMINI_API_KEY")),
-        portal=bool(os.getenv("ALUMNX_MCP_URL")),
-    )
+    return {
+        "chats": req.app.state.store.summary(req.state.owner),
+        "gemini": bool(os.getenv("GEMINI_API_KEY")),
+        "rag_provider": "OpenAI"
+        if os.getenv("RAG_PROVIDER", "").lower() == "openai"
+        else "Gemini",
+        "portal": bool(os.getenv("ALUMNX_MCP_URL")),
+    }
 
 
 @routes.get("/api/admin")
@@ -195,7 +202,14 @@ async def respond(
         response, rating = await evidence.answer(q, previous, stages)
         data.update(response)
         if rating:
-            mood, evaluator = rating, "Gemini"
+            mood = rating
+            evaluator = (
+                "GPT-6 Luna"
+                if os.getenv("RAG_PROVIDER", "").lower() == "openai"
+                else "Gemini"
+            )
+            if response.get("answer_mode") == "Cache":
+                evaluator += " (cached)"
     else:
         selection = await asyncio.to_thread(
             evidence.select, q, previous, brain.topic_hint
@@ -260,7 +274,7 @@ async def send(chat: str, req: Request, ext: str = "", review: bool = False):
     if ext:
         try:
             profile = await asyncio.to_thread(jobs.analyze, bytes(raw), ext.lower())
-        except Exception:
+        except Exception:  # noqa: BLE001 - normalize untrusted file parser errors
             raise HTTPException(
                 422,
                 "Use a readable, text-based PDF, DOC or DOCX résumé up to 5 MB and 12 PDF pages.",
