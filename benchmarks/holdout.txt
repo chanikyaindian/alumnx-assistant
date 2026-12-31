@@ -1,0 +1,12 @@
+fresh|4;5;video|If I budget my weekdays for the Accelerator, does the suggested time already count watching the short videos, and what's the daily range?|5|4 to 5 hours per weekday, videos included.
+fresh|notebooks;sql;data scientist|Which career role has notebooks and SQL listed together in its typical toolkit?|9|Data scientist.
+fresh|solar;endurance|In the farm project, what power source is supposed to help it stay aloft, and why?|14|Solar power for flight endurance.
+fresh|internship/internships;open source|For students trying to demonstrate experience, do internships and open-source contributions both count?|11|Both count for students and freshers.
+fresh|harvest report;ripe|On demo day, what does the capstone find in the orchard and what document does it produce?|6|Ripe fruit and a harvest report.
+fresh|8 30;9;whatsapp|During the Talent Hunt, what are the hours for the daily live meeting and where do participants get its link?|17|8:30 to 9 PM IST, link shared in WhatsApp group.
+fresh|-|Is there a guaranteed number of investor introductions for each senior mentorship participant?|7–8|No number of introductions guaranteed.
+fresh|-|Which camera manufacturer supplied the equipment for the conveyor belt installation?|13|No camera manufacturer specified.
+context|senior|Who is Personalised AI Mentorship aimed at?|7–8|Senior professionals.
+follow-up|whatsapp;email;6/six|Which two channels do I get priority help on, and for how many months?|7–8|WhatsApp and email for six months.
+context|capstone/orchard|What's the name of the shared Saturday build in the Accelerator?|6|AI Orchard Agent.
+follow-up|data scientist;statistical/predictive|Changing direction, which career role builds statistical and predictive models?|9|Data scientist.

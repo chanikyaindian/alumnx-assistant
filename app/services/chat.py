@@ -37,9 +37,9 @@ async def respond(
     if route:
         mode, query = route
         data["query"] = query
-        data["category"] = "Résumé" if mode != "search" else "Job search"
+        data["category"] = "Resume" if mode != "search" else "Job search"
         if uploaded:
-            stages.append(stage("Résumé extraction"))
+            stages.append(stage("Resume extraction"))
             if review:
                 profile = await review_skills(profile, stages)
                 data["profile"] = profile
@@ -48,7 +48,7 @@ async def respond(
             data["profile"] = profile
         elif not query and not profile:
             data["answer"] = (
-                "Attach a PDF or Word résumé for personalised matches, or tell me a role, like “Find Python developer jobs”."
+                "Upload a resume for personalized matches, or tell me a role, like “Find Python developer jobs”."
             )
         else:
             data["jobs"], data["answer"] = await jobs.search(query, profile)
@@ -68,7 +68,7 @@ async def respond(
     ):
         data.update(
             category="General",
-            answer="Hi! Ask me about Alumnx courses, career paths or alumni. You can also search for jobs by title or attach a résumé.",
+            answer="Hi! Ask me about Alumnx courses, career paths or alumni. You can also search for jobs by title or upload a resume.",
         )
     elif re.fullmatch(
         r"(?i)(thanks?|thank you|great|perfect|awesome|ok|nice|very helpful|that was helpful)[!. ]*",

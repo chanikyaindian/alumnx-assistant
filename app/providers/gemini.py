@@ -42,7 +42,7 @@ async def review_skills(profile, usage):
     return profile
 
 
-async def structured(payload, instruction, properties, name, usage):
+async def structured(payload, instruction, properties, name, usage, *, max_tokens=512):
     api = os.getenv("GEMINI_API_KEY")
     if not api:
         return None
@@ -50,7 +50,7 @@ async def structured(payload, instruction, properties, name, usage):
     config = {
         "responseMimeType": "application/json",
         "temperature": 0,
-        "maxOutputTokens": 512,
+        "maxOutputTokens": max_tokens,
         "responseSchema": {
             "type": "OBJECT",
             "properties": properties,

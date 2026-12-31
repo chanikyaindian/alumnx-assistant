@@ -121,7 +121,11 @@ def ready(req: Request):
     index = req.app.state.evidence.semantic
     if not index.available():
         raise HTTPException(503, "Check the vector index.")
-    return {"ok": True, "index": index.name}
+    return {
+        "ok": True,
+        "index": index.name,
+        "search_index": index.search.name if index.search else None,
+    }
 
 
 @routes.get("/api/state")
@@ -188,9 +192,9 @@ async def send(chat: str, req: Request, ext: str = "", review: bool = False):
         except Exception:  # noqa: BLE001 - normalize untrusted file parser errors
             raise HTTPException(
                 422,
-                "Use a readable, text-based PDF, DOC or DOCX résumé up to 5 MB and 12 PDF pages.",
+                "Upload a resume up to 5 MB in PDF, DOC or DOCX format. PDFs must contain selectable text and have 12 pages or fewer.",
             ) from None
-        q = "Match my résumé to jobs"
+        q = "Match my resume to jobs"
     else:
         q = raw.decode("utf8", "replace").replace("\x00", "").strip()
         if not 1 <= len(q) <= 1200:

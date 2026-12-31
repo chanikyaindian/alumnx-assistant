@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from mcp.server.fastmcp import FastMCP
 
 from app import main
-from app.database.storage import SQLiteStore
+from app.database.storage import SQLiteStore, present
 from app.services import jobs, sentiment
 from app.services.chat import respond
 
@@ -61,6 +61,16 @@ def test_operator(client, monkeypatch):
     assert s.status_code == 200 and "personal" not in s.text
 
 
+def test_saved_upload_summary():
+    group = {
+        "title": "Match my résumé to jobs",
+        "categories": {"Résumé": 2, "Resume": 1},
+    }
+    summary = present(group, "owner", "chat", False)
+    assert summary["title"] == "Match my resume to jobs"
+    assert summary["categories"] == {"Resume": 3}
+
+
 def test_docx(client):
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w") as z:
@@ -70,6 +80,8 @@ def test_docx(client):
         )
     res = client.post(CHAT + "?ext=docx", content=b.getvalue())
     assert res.status_code == 200 and "test@example" not in res.text
+    assert res.json()["question"] == "Match my resume to jobs"
+    assert res.json()["category"] == "Resume"
     p = res.json()["profile"]
     assert (
         "Python" in p["skills"]

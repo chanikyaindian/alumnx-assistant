@@ -10,6 +10,7 @@ from tempfile import NamedTemporaryFile
 
 import pdfplumber
 
+from . import search_index
 from .vector import VectorIndex
 
 
@@ -157,4 +158,9 @@ def load_docs(*, build=False):
 
 def pdf_index(db, *, build=False):
     docs = load_docs(build=build)
-    return VectorIndex(db, docs, rows=[(key, d["cues"]) for key, d in docs.items()])
+    return VectorIndex(
+        db,
+        docs,
+        expansions=search_index.load(docs),
+        rows=[(key, d["cues"]) for key, d in docs.items()],
+    )

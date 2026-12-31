@@ -39,6 +39,8 @@ flowchart TD
     Layout --> Manifest["Local JSON manifest per PDF digest"]
     Manifest --> Build["Offline MiniLM indexer"]
     Manifest --> Lex
+    Manifest -->|Optional| Hints[Search phrases generated at ingestion]
+    Hints --> Extra[(Qdrant search collection)]
     Build --> V[("Qdrant collection per corpus and model")]
     Browser["Chat UI"] --> API["FastAPI workers"]
     API --> DB[("PostgreSQL or SQLite chat storage")]
@@ -48,6 +50,8 @@ flowchart TD
     Cache -->|Miss or follow-up| Gate["Original question and recent context"]
     Gate --> Lex["BM25 with optional spelling variants"]
     Gate --> Query["Local query embedding"]
+    Query --> Extra
+    Extra -->|Candidate IDs only| Rank
     Query --> V
     V -->|Up to 24 distinct IDs| Rank["Hybrid retrieval"]
     Lex --> Rank
@@ -71,11 +75,17 @@ The [indexer](../scripts/index_knowledge.py) uses [pdfplumber](../app/rag/pdf_so
 
 The indexer writes a local manifest named with the PDF SHA-256 and upserts 384-dimensional MiniLM embeddings into Qdrant. Each point carries just the passage ID. The collection digest includes the ordered passages, source fingerprint, model, tokenizer and encoding recipe. A complete collection can be reused. Deploy the same PDF and generated `data/overview.v1.<digest>.json` to every worker. Workers refuse to start without a matching manifest and collection count. Reindex after changing the source, parser or encoder. Keep previous files and collections until previous workers drain.
 
-[PDF search](../app/rag/pdf_rag.py) embeds the original question. A second lexical view adds possible spelling repairs from document vocabulary. The two views are ranked by BM25, vector similarity, phrase overlap and heading relevance. The prior section can contribute an additional contextual vector query. Document text stays local until the evidence pack is assembled. The system indexes no user chats or résumés.
+[PDF search](../app/rag/pdf_rag.py) embeds the original question. A second lexical view adds possible spelling repairs from document vocabulary. The two views are ranked by BM25, vector similarity, phrase overlap and heading relevance. The original question and a follow-up with the previous section title have independent retrieval paths. The pack can include acronym definitions, explicitly labeled contact fields and numbered items referenced by the previous reply. Short queries with weak similarity can also include the introduction of a section with many child passages. These candidates still share the same six-passage and character limits. The offline fallback uses the original hybrid ranking before expansion, so a generated search phrase alone cannot authorize an answer.
+
+### Optional search expansion
+
+Run `python -m scripts.enrich` with an authorized PDF and Gemini credentials before indexing. This paid job sends redacted copies of up to ten passages at a time to Gemini. It asks for five short search phrases per passage using only the supplied text. It reads no chat history, user uploads or test cases. A fingerprint of the passage IDs, text and expansion prompt invalidates stale data. A failed job can resume from its local checkpoint.
+
+`python -m scripts.index_knowledge` builds the main Qdrant collection and, when `data/overview.search.json` matches, a second collection of phrase embeddings. Both searches share a single embedding of the user question. The retrieval step uses the phrase match to select a passage ID. The answer model only sees the corresponding source text. The plain index works without the optional file and uses table headings as a second source of candidates. In an existing installation, reindex before restarting workers after adding or removing the file. All workers must have the same assets. The readiness endpoint reports the secondary collection when present.
 
 ### Grounded answer generation
 
-The [system prompt](../app/prompts/pdf.v3.txt) asks for a conversational answer, supporting excerpt IDs and sentiment in one request. A knowledge question with evidence and credentials always reaches the selected provider on a cache miss. Each request includes at most six passages totaling 3,400 characters and at most two recent knowledge turns. The retriever adds adjacent material under the same heading without splitting table rows. It sends redacted copies of user text and evidence. Redaction is heuristic. Avoid private details and use only authorized source material.
+The [system prompt](../app/prompts/pdf.v4.txt) asks for a conversational answer, supporting excerpt IDs and sentiment in one request. A knowledge question with evidence and credentials always reaches the selected provider on a cache miss. Each request includes at most six passages totaling 3,400 characters and at most two recent knowledge turns. The retriever adds adjacent material under the same heading without splitting table rows. User messages and history are redacted separately. The published PDF can supply contact values that occupy an entire labeled field. Free-form contact data remains redacted. Redaction is heuristic. Avoid private details and use only authorized source material.
 
 The API checks citation IDs, numbers and contact details, resolves page labels locally and rejects malformed output. This does not guarantee semantic correctness. If the model declines, the app respects the decline. When the service is unavailable the fallback returns one source passage with lexical or semantic support, or declines. The UI labels generated, cached and fallback answers separately. For ambiguous local matches only, the setup script prepares a pinned [MiniLM cross-encoder](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L-6-v2). It scores the original question against passage leads when at least two query terms have corpus support. An extra passage is used only when the top reranked result agrees with vector retrieval and separates from the runner-up. If the model is missing or the signals disagree, the app declines. This outage check adds no model calls or tokens to the normal online path.
 

@@ -50,16 +50,26 @@ def collection_name(rows):
 class VectorIndex:
     label = "MiniLM + Qdrant"
 
-    def __init__(self, db, docs, *, rows):
+    def __init__(self, db, docs, *, rows, expansions=None, encoder=None):
         self.db = db
         self.docs = docs
         self.rows = rows
         self.name = collection_name(self.rows)
-        self.encoder = Encoder(model_path())
+        self.encoder = encoder or Encoder(model_path())
+        self.search = None
+        if expansions:
+            self.search = VectorIndex(
+                db,
+                docs,
+                rows=[(key, q) for key in docs for q in expansions[key]],
+                encoder=self.encoder,
+            )
 
     def ready(self):
-        return self.db.collection_exists(self.name) and (
-            self.db.count(self.name, exact=True).count == len(self.rows)
+        return (
+            (not self.search or self.search.ready())
+            and self.db.collection_exists(self.name)
+            and (self.db.count(self.name, exact=True).count == len(self.rows))
         )
 
     def available(self):
@@ -70,6 +80,8 @@ class VectorIndex:
             return False
 
     def build(self):
+        if self.search:
+            self.search.build()
         if self.ready():
             return
         if not self.db.collection_exists(self.name):
@@ -98,7 +110,13 @@ class VectorIndex:
             raise RuntimeError("Incomplete Qdrant index. Retry the index build.")
 
     def scores(self, question):
+        return self.lookup(self.encoder.encode([question])[0].tolist())
+
+    def views(self, question):
         vector = self.encoder.encode([question])[0].tolist()
+        return self.lookup(vector), self.search.lookup(vector) if self.search else {}
+
+    def lookup(self, vector):
         try:
             result = self.db.query_points_groups(
                 self.name,

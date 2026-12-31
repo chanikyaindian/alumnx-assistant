@@ -1,0 +1,10 @@
+retrieval|91 99490 14298/919949014298/99490 14298/9949014298|Can you share the WhatsApp number?|3|Give the exact published WhatsApp number.
+retrieval|18 jan/18 january/jan 18/january 18;2027|When is the next cohort?|5|Identify the Accelerator date range in the overview, not an unverified promise of availability.
+retrieval|20 060/20060;25 000/25000|How much is the Accelerator?|5,7|Standard and placement support fees with GST.
+retrieval|engineer/engineering;ai|How do I become an FDE?|9–10|Provide the documented career path or concrete relevant skills.
+retrieval|experience;1/one|I'm a fresher, can I apply?|5|Explain the target experience range without asserting an unstated restriction.
+retrieval|programming/coding|Do I need to know coding?|5|Comfort with programming expected for Accelerator, no prior AI required.
+retrieval|experience;programming/coding|I am a beginner, is this right for me?|5|Distinguish AI beginner and programming prerequisites.
+retrieval|18 jan/18 january/jan 18/january 18;2027|Do you have any upcoming batches?|5|Report documented dates without claiming current availability.
+context|senior|Tell me about mentorship|7–8|Overview of the senior mentorship program.
+follow-up|guwahati;pune/symbiosis/sibm|Where did Vijender study?|4|IIT Guwahati and Symbiosis Institute of Business Management Pune.

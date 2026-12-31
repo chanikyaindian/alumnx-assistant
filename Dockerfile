@@ -6,7 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home assi
 COPY app/ app/
 COPY web/ web/
 COPY scripts/setup_semantic.py scripts/index_knowledge.py scripts/__init__.py scripts/
-COPY --chown=assistant:assistant data/overview.pdf data/overview.pdf
+COPY --chown=assistant:assistant data/overview.* data/
 RUN chown assistant:assistant /srv/data
 USER assistant
 RUN python -m scripts.setup_semantic && python -m scripts.index_knowledge

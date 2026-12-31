@@ -1,6 +1,7 @@
 """Hybrid PDF retrieval and one grounded answer call per uncached question."""
 
 import asyncio
+import calendar
 import hashlib
 import math
 import os
@@ -74,6 +75,12 @@ def normalize(text):
     return " ".join(re.findall(r"\w+", text.casefold()))
 
 
+MONTHS = {
+    calendar.month_name[i].casefold(): calendar.month_abbr[i].casefold()
+    for i in range(1, 13)
+}
+
+
 def terms(text):
     for word in normalize(text).split():
         if word in FUNCTION_WORDS:
@@ -82,10 +89,32 @@ def terms(text):
             len(word) > 4 and word.endswith("s") and not word.endswith("ss")
         ):
             word = word[:-1]
-        yield word
+        yield MONTHS.get(word, word)
+
+
+CONTACT_VALUE = re.compile(r"(?:[\w.+-]+@[\w.-]+\.\w+|\+?\d(?:[ ().-]?\d){9,14})")
+
+
+def source_text(doc):
+    """Keep labeled contact fields in the published source. Never use for chat or uploads."""
+    lines = []
+    for line in doc["cues"].splitlines():
+        label, sep, value = line.partition(" — ")
+        if (
+            sep
+            and CONTACT_VALUE.fullmatch(value.strip())
+            and not re.search(r"(?i)AIza|sk-", value)
+        ):
+            lines.append(model_text(label) + sep + value)
+        else:
+            lines.append(model_text(line))
+    return "\n".join(lines)
 
 
 def numbers(text):
+    # A clock hour followed by :00 is the same hour. Other minutes, quantities
+    # and decimals must still occur in the cited source.
+    text = re.sub(r"(?i)\b((?:1[0-2]|[1-9])):00(?=\s*[ap]m\b)", r"\1", text)
     return set(re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d)", "", text)))
 
 
@@ -124,11 +153,25 @@ class PDFRag:
         self.body = {}
         self.phrases = {}
         self.siblings = defaultdict(list)
+        self.definitions = defaultdict(list)
+        self.fields = defaultdict(set)
+        descendants = Counter()
         fingerprint = hashlib.sha256()
+        if search := getattr(index, "search", None):
+            fingerprint.update(search.name.encode())
         for k, doc in self.docs.items():
             fingerprint.update(repr((k, doc["source"], doc["cues"])).encode())
             self.titles[k] = set(terms(doc["title"]))
             indexed = doc["answer"]
+            parts = doc["title"].split(" / ")
+            for level in range(2, len(parts)):
+                descendants[" / ".join(parts[:level])] += 1
+            for abbr in re.findall(r"\(([A-Z]{2,})\)", indexed):
+                self.definitions[abbr.casefold()].append(k)
+            for line in indexed.splitlines():
+                label, sep, value = line.partition(" — ")
+                if sep and CONTACT_VALUE.fullmatch(value.strip()):
+                    self.fields[k].update(terms(label))
             # Index currency metadata without changing the supplied evidence.
             if "₹" in indexed:
                 indexed += " price fee cost"
@@ -139,6 +182,12 @@ class PDFRag:
             self.lengths[k] = freq.total()
             for word, count in freq.items():
                 self.postings[word][k] = count
+        # Section introductions provide scope when short searches lack a subject.
+        self.overviews = [
+            self.siblings[t][0]
+            for t, _ in descendants.most_common()
+            if self.siblings.get(t)
+        ]
         self.version = fingerprint.hexdigest()
         n = len(self.docs)
         self.avg = max(1, sum(self.lengths.values()) / n)
@@ -148,6 +197,10 @@ class PDFRag:
         }
 
     def rank(self, question, previous=None):
+        keys, dense, focus, _ = self._retrieve(question, previous)
+        return keys, dense, focus
+
+    def _retrieve(self, question, previous=None):
         # Never replace the original question in the embedding or LLM request.
         corrected = " ".join(
             self.language.correct(w) if 4 <= len(w) <= 22 and w.isalpha() else w
@@ -162,7 +215,11 @@ class PDFRag:
             for k, count in self.postings[word].items():
                 norm = 0.25 + 0.75 * self.lengths[k] / self.avg
                 lexical[k] += self.idf[word] * count * 2.2 / (count + 1.2 * norm)
-        dense = self.semantic.scores(question)
+        if getattr(self.semantic, "search", None):
+            dense, suggestions = self.semantic.views(question)
+        else:
+            dense, suggestions = self.semantic.scores(question), {}
+        standalone = dense.copy()
         context = self.docs[previous["topic"]]["title"] if previous else ""
         if context:
             for k, v in self.semantic.scores(context + " " + question).items():
@@ -195,12 +252,72 @@ class PDFRag:
                 + 0.055 * min(4, len(pairs & self.phrases[k]))
             )
 
-        return sorted(pool, key=lambda k: (-score(k), k)), dense, focus
+        ranked = sorted(pool, key=lambda k: (-score(k), k))
+        # Each retrieval view can nominate evidence independently. Context and
+        # repeated headings must not crowd out the standalone query.
+        extra = []
+        if previous:
+            # Preserve referents of ordered lists across turns. Resolve identifiers
+            # only within a related table, and leave the standalone slots intact.
+            references = numbers(previous.get("answer", ""))
+            if references:
+                for k in ranked[:2]:
+                    if self.docs[k]["kind"] != "table":
+                        continue
+                    for neighbor in self.siblings[self.docs[k]["title"]]:
+                        first_line = self.docs[neighbor]["answer"].splitlines()[0]
+                        identifier = re.match(r"^\D{0,32}(\d+)\b", first_line)
+                        if identifier and identifier[1] in references:
+                            extra.append(neighbor)
+                    if extra:
+                        break
+        if standalone:
+            extra.append(max(standalone, key=standalone.get))
+        if suggestions:
+            extra.append(max(suggestions, key=suggestions.get))
+        elif standalone:
+            # On a plain PDF index use a structured view. Short table cells can
+            # be overshadowed by prose, even if their heading identifies the entity.
+            tables = (
+                k
+                for k in standalone
+                if self.docs[k]["kind"] == "table" and self.titles[k] & words
+            )
+            extra.extend(sorted(tables, key=standalone.get, reverse=True)[:2])
+        for word in sorted(words):
+            if definitions := self.definitions.get(word):
+                # A passing expansion of an acronym can rank above its definition.
+                # Give preference to definitions in the opening field of a row.
+                key = min(
+                    definitions,
+                    key=lambda k: (
+                        self.docs[k]["answer"].index(f"({word.upper()})"),
+                        -score(k),
+                    ),
+                )
+                extra.append(key)
+                group = self.siblings[self.docs[key]["title"]]
+                pos = group.index(key)
+                if (
+                    self.docs[key]["kind"] == "table"
+                    and pos + 1 < len(group)
+                    and self.docs[group[pos + 1]]["kind"] == "text"
+                ):
+                    extra.append(group[pos + 1])
+        extra.extend(k for k, labels in self.fields.items() if labels & words)
+        if (
+            not context
+            and len(focus) <= 6
+            and max(standalone.values(), default=0) < 0.4
+        ):
+            extra.extend(self.overviews[:1])
+        ordered = list(dict.fromkeys(ranked[:2] + extra + ranked[2:]))
+        return ordered, dense, focus, ranked
 
     def pack(self, keys, previous=None):
         # Small retrieval units with bounded section expansion. Never cut a
         # table row in half or combine page identities.
-        order = keys[:4]
+        order = keys[: MAX_PASSAGES - bool(previous)]
         if previous:
             order.append(previous["topic"])
         for k in keys[:2]:
@@ -215,7 +332,7 @@ class PDFRag:
         passages = {}
         size = 0
         for k in dict.fromkeys(order):
-            text = model_text(self.docs[k]["cues"])
+            text = source_text(self.docs[k])
             if size + len(text) > MAX_CHARS:
                 continue
             passages[k] = text
@@ -276,7 +393,9 @@ class PDFRag:
             return response, mood
 
     async def compute(self, q, previous, recent, stages, enabled, luna):
-        keys, dense, words = await asyncio.to_thread(self.rank, q, previous)
+        keys, dense, words, original = await asyncio.to_thread(
+            self._retrieve, q, previous
+        )
         stages.append(stage("PDF BM25 and spelling variants"))
         if dense:
             stages.append(stage("PDF vector retrieval", self.semantic.label))
@@ -320,7 +439,7 @@ class PDFRag:
                     "Local fallback",
                 )
             )
-        local = self.fallback(keys, dense, words)
+        local = self.fallback(original, dense, words)
         # One known word alone cannot establish an unknown qualifier.
         # Only rescue paraphrases with multiple independent corpus matches.
         if (
@@ -328,7 +447,9 @@ class PDFRag:
             and dense
             and len(words & self.postings.keys()) >= 2
         ):
-            match = await asyncio.to_thread(rerank.rescue, q, self.docs, keys, dense)
+            match = await asyncio.to_thread(
+                rerank.rescue, q, self.docs, original, dense
+            )
             if match:
                 stages.append(stage("Fallback passage check", "Local cross-encoder"))
                 local = self.render(

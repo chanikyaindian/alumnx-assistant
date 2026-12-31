@@ -39,11 +39,13 @@ image = (
     .add_local_file(
         ROOT / "data" / "overview.pdf", "/root/data/overview.pdf", copy=True
     )
-    .run_commands(
-        "cd /root && python -m scripts.setup_semantic && python -m scripts.index_knowledge"
-    )
-    .add_local_dir(ROOT / "web", "/root/web")
 )
+search = ROOT / "data/overview.search.json"
+if search.is_file():
+    image = image.add_local_file(search, "/root/data/overview.search.json", copy=True)
+image = image.run_commands(
+    "cd /root && python -m scripts.setup_semantic && python -m scripts.index_knowledge"
+).add_local_dir(ROOT / "web", "/root/web")
 
 
 def snapshot(source, target):

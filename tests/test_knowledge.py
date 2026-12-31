@@ -6,8 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.providers import gemini
-from app.providers.common import model_text
-from app.rag.pdf_rag import MAX_CHARS, MAX_PASSAGES, MISSING
+from app.rag.pdf_rag import MAX_CHARS, MAX_PASSAGES, MISSING, source_text
 from app.services.chat import respond
 
 CASES = [
@@ -41,12 +40,12 @@ def test_pdf_contract(rag, monkeypatch, pages, question):
         assert result["answer"] == MISSING and not result["sources"]
     else:
         doc = rag.docs[result["topic"]]
-        assert calls == [model_text(doc["cues"])]
+        assert calls == [source_text(doc)]
         assert result["sources"] == [doc["source"]]
 
 
-def test_no_new_page_misses(rag):
-    """Compare against the measured PDF pack from dfc953c, before the refactor."""
+def test_document_recall(rag):
+    """Every answerable question must retrieve a target page."""
     missing = []
     for pages, q in CASES:
         if pages == "-":
@@ -55,18 +54,8 @@ def test_no_new_page_misses(rag):
         returned = {str(rag.docs[k]["page"]) for k in rag.pack(keys)}
         if returned.isdisjoint(pages.split(",")):
             missing.append(q)
-    baseline = {
-        "I'm a fresher, can I apply?",
-        "When is the next cohort?",
-        "How do I become an FDE?",
-        "How much is the Accelerator?",
-        "Do I need to know coding?",
-        "I am a beginner, is this right for me?",
-        "Can you share the WhatsApp number?",
-        "Do you have any upcoming batches?",
-    }
     assert len(CASES) == 132
-    assert set(missing) <= baseline, missing
+    assert not missing, missing
 
 
 @pytest.mark.parametrize(
@@ -90,10 +79,4 @@ def test_topic_switch(rag, initial, question, needle):
     assert first["topic"]
     keys, _, _ = rag.rank(question, first)
     passages = rag.pack(keys, first)
-    if needle not in str(passages):
-        # dfc953c retrieves the biography but omits the education detail on this switch.
-        assert (initial, question) == (
-            "Tell me about mentorship",
-            "Where did Vijender study?",
-        )
-        assert any(rag.docs[k]["page"] == 4 for k in passages)
+    assert needle in str(passages)

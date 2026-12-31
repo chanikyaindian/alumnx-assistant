@@ -114,7 +114,7 @@ const starters = [
   [
     ['cap', 'What programs does Alumnx offer?'],
     ['brief', 'Find AI Engineer jobs', true],
-    ['doc', 'Match my résumé to open roles', 'upload'],
+    ['doc', 'Upload a resume', 'upload'],
   ],
   [
     ['calendar', 'When does the next cohort start?'],
@@ -145,9 +145,9 @@ function welcome(){
 function profileCard(p){
   const details = [...p.roles,...p.education,p.experience].filter(Boolean);
   const priority = p.priority || [];
-  const focus = priority.length ? '<p class="focus">Gemini priority skills · '+h(priority.join(', '))+'</p>':'';
+  const focus = priority.length ? '<p class="focus">Priority skills · '+h(priority.join(', '))+'</p>':'';
   const other = p.skills.filter(s=>!priority.includes(s));
-  return '<details class="profile"><summary>'+icon('doc')+'<span><b>Résumé summary</b><small>'+
+  return '<details class="profile"><summary>'+icon('doc')+'<span><b>Resume summary</b><small>'+
     h([...details,p.skills.length+' skills'].join(' · '))+'</small></span>'+icon('down')+'</summary>'+
     '<div>'+focus+(other.length?'<p>'+(priority.length?'Other skills':'Skills')+' · '+h(other.join(', '))+'</p>':'')+'</div></details>';
 }
@@ -246,7 +246,7 @@ async function openChat(id=''){
 }
 $('#new').onclick=async ()=>{await openChat();if(innerWidth>760)message.focus()};
 $('#analytics').onclick=()=>{if(!busy){pendingChat++;compact();section='analytics';render()}};
-$('#privacy').onclick=()=>modal('Guest workspace','<p>Chats are saved on the server and linked to this browser by a private cookie. Delete a chat in the sidebar to remove its messages, profile and ratings.</p><p>Only upload your own or a fictional résumé. The file is processed in memory. Alumnx Jobs receives a skills profile or the search terms. No file is kept.</p><p>For grounded answers and sentiment, questions, recent context and PDF excerpts may be sent to '+h(state.rag_provider||'Gemini')+'. Avoid private details.</p><b>Gemini · '+(state.gemini?'Configured':'Local mode')+'</b><br><b>Alumnx Jobs · '+(state.portal?'Configured':'Disconnected')+'</b>');
+$('#privacy').onclick=()=>modal('Guest workspace','<p>Chats are saved on the server and linked to this browser by a private cookie. Delete a chat in the sidebar to remove its messages, profile and ratings.</p><p>When you upload a resume, we process the file in memory. Alumnx Jobs receives a skills profile or the search terms. No file is kept.</p><p>For grounded answers and sentiment, questions, recent context and PDF excerpts may be sent to '+h(state.rag_provider||'Gemini')+'. Avoid private details.</p><b>Gemini · '+(state.gemini?'Configured':'Local mode')+'</b><br><b>Alumnx Jobs · '+(state.portal?'Configured':'Disconnected')+'</b>');
 function usage(items){
   const stages=items.flatMap(t=>t.stages);
   const totals={};
@@ -257,12 +257,13 @@ function usage(items){
 function selectFile(f, allowReview=false){
   if(f&&(!/\.(pdf|docx?)$/i.test(f.name)||f.size>5242880))return notify('Choose a PDF, DOC or DOCX smaller than 5 MB.');
   file=f; review=!!f&&allowReview; $('#file').value='';$('#pending').hidden=!file;
-  $('#pending').innerHTML=f?icon('doc')+h(f.name)+(review?' &middot; Gemini review':'')+'<button class="icon" aria-label="Remove file" id="remove">'+icon('close')+'</button>':'';
-  $('#attach span').textContent=file?'Change file':'Attach résumé';
+  $('#pending').innerHTML=f?icon('doc')+h(f.name)+(review?' &middot; Skill review':'')+'<button class="icon" aria-label="Remove file" id="remove">'+icon('close')+'</button>':'';
+  const label=file?'Change file':'Upload a resume';
+  $('#attach span').textContent=$('#attach').title=$('#attach').ariaLabel=label;
   message.hidden=!!file;
   message.disabled=!!file||busy; message.placeholder=file?'Send to find matching jobs':'Ask about programs, jobs or career paths…';resize();
 }
-$('#attach').onclick=()=>{if(busy)return;modal('Match my résumé','<p>Choose your own or a fictional résumé. PDF, DOC or DOCX up to 5 MB. Use a text-based PDF of 12 pages or fewer.</p><p>We keep a skills summary in this chat and send it to Alumnx Jobs. The original file is discarded.</p>'+(state.gemini?'<label class="review"><input type="checkbox" id="review"><span>Use Gemini to prioritize skills<small>Google receives only detected role and skill labels for this review.</small></span></label>':'')+'<button id="choose" class="primary">'+icon('clip')+'Choose file</button>')};
+$('#attach').onclick=()=>{if(busy)return;modal('Upload a resume','<p>Choose a PDF, DOC or DOCX file up to 5 MB. PDFs must contain selectable text and have 12 pages or fewer.</p><p>We save a skills summary in this chat and share it with Alumnx Jobs to find matches. We discard the original file.</p>'+(state.gemini?'<label class="review"><input type="checkbox" id="review"><span>Prioritize my skills<small>If selected, only role and skill labels are shared with Google for this review.</small></span></label>':'')+'<button id="choose" class="primary">'+icon('clip')+'Choose file</button>')};
 $('#file').onchange=e=>selectFile(e.target.files[0],nextReview);
 function resize(){
   message.style.height='auto';
@@ -275,7 +276,7 @@ message.oninput=resize;
 message.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('#composer').requestSubmit()}};
 $('#composer').onsubmit=async e=>{
   e.preventDefault();
-  const q=file?'Match my résumé to jobs':message.value.trim();
+  const q=file?'Match my resume to jobs':message.value.trim();
   if(!q||busy)return;
   const draft=message.value;
   let sent=false;
@@ -283,7 +284,7 @@ $('#composer').onsubmit=async e=>{
   busy=true;message.disabled=true;message.value='';resize();
   const id=active||Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
   if(!turns.length){mountComposer(false);stream.innerHTML='<div class="transcript"></div>'}
-  $('.transcript').insertAdjacentHTML('beforeend','<div class="mine">'+h(q)+'</div><div class="typing">'+(file?'Reading your résumé':'Thinking')+'<span>•••</span></div>');
+  $('.transcript').insertAdjacentHTML('beforeend','<div class="mine">'+h(q)+'</div><div class="typing">'+(file?'Reading your resume':'Thinking')+'<span>•••</span></div>');
   stream.scrollTop=stream.scrollHeight;
   try{
     const result=await api('chat/'+id+(file?'?ext='+file.name.split('.').pop()+(review?'&review=true':''):''),{method:'POST',body:file||q});
@@ -330,7 +331,7 @@ document.addEventListener('click',async e=>{
     if(d.chat===active&&section==='chat'){compact();return}
     await openChat(d.chat);
   }
-  if(d.delete&&!busy)modal('Delete conversation?','<p>Messages, résumé details and analytics for this conversation will be permanently removed.</p><button class="primary danger" data-confirm="'+d.delete+'">Delete chat</button>');
+  if(d.delete&&!busy)modal('Delete conversation?','<p>Messages, resume details and analytics for this conversation will be permanently removed.</p><button class="primary danger" data-confirm="'+d.delete+'">Delete chat</button>');
   if(d.confirm){await api('chat/'+d.confirm,{method:'DELETE'});drafts.delete(d.confirm);dialog.close();state=await api('state');if(active===d.confirm)await openChat();else render()}
   if(b.id==='shuffle'){
     group=(group+1)%starters.length;
@@ -366,7 +367,7 @@ document.addEventListener('click',async e=>{
     notify(value?'Feedback saved':'Rating removed');
   }
   if(b.id==='scope'){
-    if(admin){admin=null;dashboard()}else modal('Operator view','<p>Enter the operator token to see aggregated data across browsers. No message text or résumés are shown.</p><input type="password" id="token" placeholder="Operator token"><button id="unlock" class="primary">View analytics</button>')
+    if(admin){admin=null;dashboard()}else modal('Operator view','<p>Enter the operator token to see aggregated data across browsers. No message text or resumes are shown.</p><input type="password" id="token" placeholder="Operator token"><button id="unlock" class="primary">View analytics</button>')
   }
   if(b.id==='unlock'){admin=await api('admin',{headers:{Authorization:'Bearer '+$('#token').value}});$('#token').value='';dialog.close();dashboard()}
   if(d.detail){

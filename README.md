@@ -22,6 +22,10 @@ python -m scripts.index_knowledge
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8766 --no-access-log
 ```
 
+### Optional search enrichment
+
+With the environment activated, use `python -m scripts.enrich` before `python -m scripts.index_knowledge` to add semantic search phrases. This step sends PDF excerpts to Gemini and consumes API quota. It caches the generated phrases locally. The basic installation needs no model API key. See [how enrichment works](docs/Architecture.md#optional-search-expansion).
+
 ## Configuration
 
 | Setting | Purpose |

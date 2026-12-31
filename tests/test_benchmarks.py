@@ -43,3 +43,14 @@ def test_offline_edge_regression(rag):
     assert summary["input"] == summary["output"] == summary["cost"] == 0
     # Baseline literal matches from the PDF backend before the package refactor.
     assert summary["literal_matches"] >= 23
+
+
+def test_combined_banks_are_distinct():
+    from benchmarks.run import BANKS
+
+    questions = [q for bank in BANKS for _, _, q, *_ in cases(bank)]
+    assert len(questions) == len(set(questions)) == 62
+    for bank in BANKS:
+        for i, (group, *_) in enumerate(cases(bank)):
+            if group == "context":
+                assert cases(bank)[i + 1][0] == "follow-up"

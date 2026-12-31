@@ -86,6 +86,9 @@ def run():
         (folder / "data").mkdir()
         (folder / "scripts").mkdir()
         shutil.copyfile(ROOT / "data/overview.pdf", folder / "data/overview.pdf")
+        search = ROOT / "data/overview.search.json"
+        if search.is_file():
+            shutil.copyfile(search, folder / "data/overview.search.json")
         for script in ("__init__.py", "index_knowledge.py"):
             shutil.copyfile(ROOT / "scripts" / script, folder / "scripts" / script)
         subprocess.run(

@@ -38,7 +38,7 @@ def refine(prior, query):
 
 def intent(q, previous, profile):
     text = q.strip(" ?.!")
-    follow = previous and previous[-1]["category"] in ("Job search", "Résumé")
+    follow = previous and previous[-1]["category"] in ("Job search", "Resume", "Résumé")
     if re.search(r"\b(full.time job|day job)\b", text, re.IGNORECASE) and not re.search(
         r"\b(find|show|search|openings|looking)\b", text, re.IGNORECASE
     ):
@@ -80,9 +80,16 @@ def intent(q, previous, profile):
     # Avoid sending informational questions to the external job search tool.
     if (
         not follow
-        and re.search(r"\b(what|why|how|which|when|who)\b", text, re.IGNORECASE)
+        and (
+            re.search(r"\b(what|why|how|which|when|who|where)\b", text, re.IGNORECASE)
+            or re.search(
+                r"(?:^|[,;:]\s*)(?:do|does|did|is|are|was|were|would|should|could|can|will|has|have)\b",
+                text,
+                re.IGNORECASE,
+            )
+        )
         and not re.search(
-            r"\b(find|show|list|search|available|open|hiring|vacancies|openings?|opportunities|apply|looking|recommend)\b",
+            r"(?<![\w-])(find|show|list|search|available|open|hiring|vacancies|openings?|opportunities|apply|looking|recommend)(?![\w-])",
             text,
             re.IGNORECASE,
         )

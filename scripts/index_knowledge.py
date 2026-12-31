@@ -11,6 +11,8 @@ def main():
         index = pdf_index(db, build=True)
         index.build()
         print(f"Ready: {index.name} ({len(index.rows)} PDF passages)")
+        if index.search:
+            print(f"Search: {index.search.name} ({len(index.search.rows)} phrases)")
 
 
 if __name__ == "__main__":

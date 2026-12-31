@@ -45,6 +45,12 @@ def add_turn(group, turn, created, feedback=None):
 
 
 def present(group, owner, chat, admin):
+    # Combine old and new upload categories without rewriting saved chats.
+    categories = group["categories"]
+    if "Résumé" in categories:
+        increment(categories, "Resume", categories.pop("Résumé"))
+    if group["title"] == "Match my résumé to jobs":
+        group["title"] = "Match my resume to jobs"
     if admin:
         ref = hashlib.sha256((owner + chat).encode()).hexdigest()[:24]
         return dict(group, id=ref, title="Chat " + ref[:6])

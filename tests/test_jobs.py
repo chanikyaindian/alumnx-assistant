@@ -30,6 +30,8 @@ def test_search_after_resume():
     profile = {"roles": ["Data Engineer"]}
     assert intent("Remote only", prev, profile) == ("search", "Data Engineer remote")
     assert intent("Try again", prev, profile) == ("resume", "")
+    prev[0]["category"] = "Resume"
+    assert intent("Remote only", prev, profile) == ("search", "Data Engineer remote")
 
 
 def test_work_mode_and_location():
