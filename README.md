@@ -1,6 +1,6 @@
 # Alumnx Assistant · experimental scale backend
 
-Scale indexes the Alumnx AI Labs Overview PDF directly. It combines BM25 and Qdrant retrieval with a Gemini evidence selector, page citations and PostgreSQL chat storage. See the [40-question comparison](docs/PDF-benchmark.md). [Read the architecture and run guide](docs/Scale.md) for the flowchart, local database setup and multi-worker tests. The hosted link below points to the original app.
+Scale indexes the Alumnx AI Labs Overview PDF directly. It combines BM25 and Qdrant retrieval with a Gemini evidence selector, page citations and PostgreSQL chat storage. See the [optimized 40-question comparison](docs/Optimized-benchmark.md). [Read the architecture and run guide](docs/Scale.md) for the flowchart, local database setup and multi-worker tests. The hosted link below points to the original app.
 
 ## Try the experiment
 

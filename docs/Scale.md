@@ -105,7 +105,7 @@ A turn holds a pooled connection while awaiting Gemini or MCP. The default limit
 
 ## Verification
 
-See the [PDF benchmark](PDF-benchmark.md) for latency, accuracy, tokens, pricing and reproduction commands. Earlier reports describe the previous TSV-based experiment.
+See the [optimized comparison](Optimized-benchmark.md) for before-and-after measurements and the [original PDF benchmark](PDF-benchmark.md) for setup and reproduction commands. Earlier reports describe the previous TSV-based experiment.
 
 Install the scale dependencies and `requirements-dev.txt`, then run
 
