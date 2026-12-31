@@ -62,6 +62,7 @@ def snapshot(source, target):
     secrets=[credentials],
     env={
         "ALUMNX_ENV": "production",
+        "GEMINI_MODEL": os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite"),
         "SCALE_SQLITE_PATH": "/tmp/alumnx.db",
         "SECURE_COOKIE": "1",
     },
